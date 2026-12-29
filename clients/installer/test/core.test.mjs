@@ -34,7 +34,11 @@ import {
   uninstall,
 } from '../runtime/core.mjs';
 import { buildPayload, tempBase } from './helpers.mjs';
-import { DESKTOP_CORE_DIR, verifyPackage } from '../runtime/verify.mjs';
+import {
+  DESKTOP_CORE_DIR,
+  verifyPackage,
+  verifyPackageAsync,
+} from '../runtime/verify.mjs';
 import { classifyLaunchError } from '../runtime/launch-log.mjs';
 import { createProxyConfigStore } from '../runtime/network-proxy.mjs';
 
@@ -682,6 +686,402 @@ test('explicit offline proxy reset restores defaults only in the selected instal
   assert.equal(run.status, 0, run.stderr);
   assert.equal(JSON.parse(run.stdout).mode, 'direct');
   assert.equal(store.snapshot().source, 'builtin');
+});
+
+const cuaLog =
+  'upstream/app/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.log';
+
+function installedWithLog(f) {
+  const { id } = put(f, { name: 'a', isolated: true });
+  const dir = join(f.root, 'versions', id);
+  const log = join(dir, cuaLog);
+  mkdirSync(dirname(log), { recursive: true });
+  writeFileSync(log, 'runtime log A');
+  return { id, dir, log, archive: dir + '.runtime-logs' };
+}
+
+test('Windows runtime log is retained outside the verified version on rollback', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  assert.throws(() => verifyPackage(a.dir), /distributed files differ/);
+  const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, a.id);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.equal(existsSync(a.log), false);
+  const archived = () =>
+    readdirSync(a.archive)
+      .map((x) => text(join(a.archive, x)))
+      .sort();
+  assert.deepEqual(archived(), ['runtime log A']);
+  mkdirSync(dirname(a.log), { recursive: true });
+  writeFileSync(a.log, 'runtime log B');
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, b.id);
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, a.id);
+  assert.deepEqual(archived(), ['runtime log A', 'runtime log B']);
+  put(f, { name: 'c', pluginVersion: '1.2.0', isolated: true });
+  assert.equal(existsSync(a.archive), true);
+  put(f, { name: 'd', pluginVersion: '1.3.0', isolated: true });
+  assert.equal(existsSync(a.archive), false);
+});
+
+test('Windows runtime log no longer forces replacement of an identical installed version', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const steps = [];
+  const result = put(
+    f,
+    { name: 'a', isolated: true },
+    { progress: (step) => steps.push(step) },
+  );
+  assert.ok(!steps.includes('copy'));
+  assert.equal(result.id, a.id);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.equal(existsSync(a.log), false);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+});
+
+test('Windows runtime log is kept when a clean reinstall repairs other damage', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const signed = join(
+    a.dir,
+    'upstream/app/node_modules/@deepseek-ai/dsh/index.js',
+  );
+  const original = text(signed);
+  writeFileSync(signed, 'damaged');
+  assert.equal(put(f, { name: 'a', isolated: true }).id, a.id);
+  assert.equal(text(signed), original);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+});
+
+test('Windows runtime log survives a reinstall when the installed manifest is unreadable', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  writeFileSync(join(a.dir, 'manifest.json'), '{');
+  assert.equal(put(f, { name: 'a', isolated: true }).id, a.id);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+});
+
+for (const target of [undefined, 'linux-x64']) {
+  test(
+    'Windows runtime log requires a replacement for damaged target metadata: ' +
+      target,
+    (t) => {
+      const f = fixture(t);
+      const a = installedWithLog(f);
+      const path = join(a.dir, 'manifest.json');
+      const manifest = JSON.parse(text(path));
+      manifest.target = target;
+      writeFileSync(path, JSON.stringify(manifest));
+      const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+      assert.throws(() => rollback({ root: f.root, smoke: noSmoke }));
+      assert.equal(readState(f.root).current, b.id);
+      assert.equal(text(a.log), 'runtime log A');
+      assert.equal(existsSync(a.archive), false);
+      // A failed repair already moved the log. The otherwise valid files must
+      // not make the next rollback or retry accept the same broken metadata.
+      assert.throws(
+        () =>
+          put(
+            f,
+            { name: 'a', isolated: true },
+            {
+              smoke() {
+                throw new Error('retry repair');
+              },
+            },
+          ),
+        /retry repair/,
+      );
+      assert.equal(text(path), JSON.stringify(manifest));
+      assert.equal(existsSync(a.log), false);
+      assert.throws(() => rollback({ root: f.root, smoke: noSmoke }));
+      assert.equal(readState(f.root).current, b.id);
+      const steps = [];
+      assert.equal(
+        put(
+          f,
+          { name: 'a', isolated: true },
+          { progress: (s) => steps.push(s) },
+        ).id,
+        a.id,
+      );
+      assert.ok(steps.includes('copy'));
+      assert.equal(verifyPackage(a.dir).target, 'win-x64');
+      assert.deepEqual(
+        readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+        ['runtime log A'],
+      );
+    },
+  );
+}
+
+for (const stop of [
+  'cancel',
+  'smoke',
+  'after-repair-backup',
+  'after-repair-file',
+  'after-apply',
+  'after-launchers',
+  'after-current-txt',
+]) {
+  test(
+    'Windows runtime log and registered directory survive interrupted repair at ' +
+      stop,
+    async (t) => {
+      const f = fixture(t);
+      const a = installedWithLog(f);
+      const state = readState(f.root);
+      const damaged = join(
+        a.dir,
+        'upstream/app/node_modules/@deepseek-ai/dsh/index.js',
+      );
+      const original = text(damaged);
+      writeFileSync(damaged, 'damaged');
+      const extra = join(dirname(damaged), 'extra.txt');
+      writeFileSync(extra, 'original extra');
+      // The original version passes launch verification. Only a full tree
+      // check detects the broken files inside the pinned dependency tree.
+      assert.equal(
+        (await verifyPackageAsync(a.dir, { trees: false })).id,
+        a.id,
+      );
+      const staged = () =>
+        readdirSync(join(f.root, 'versions')).filter(
+          (n) => n.includes('.repair-') || n.endsWith('.partial'),
+        );
+      let cancel = false,
+        entered = false;
+      const crash = stop !== 'cancel' && stop !== 'smoke';
+      assert.throws(
+        () =>
+          put(
+            f,
+            { name: 'a', isolated: true },
+            {
+              progress(s) {
+                if (s === 'copy' && stop === 'cancel') cancel = true;
+              },
+              cancelled: () => cancel,
+              smoke() {
+                entered = true;
+                if (stop === 'smoke') throw new Error('smoke failed');
+              },
+              fault(stage) {
+                if (stage === stop) throw new CrashError(stage);
+              },
+            },
+          ),
+        crash
+          ? CrashError
+          : stop === 'cancel'
+            ? /installation cancelled/
+            : /smoke failed/,
+      );
+      if (crash) {
+        // The launcher has to resolve current.txt, then Node checks the
+        // active release (without pinned trees) before it can call recover.
+        const launcherId = text(join(f.root, 'current.txt')).trim();
+        assert.equal(launcherId, a.id);
+        const active = join(f.root, 'versions', launcherId);
+        assert.equal(
+          text(join(active, 'upstream/node/node.exe')),
+          'node-binary',
+        );
+        assert.equal(text(join(active, 'auriga/runtime/core.mjs')), 'core');
+        assert.equal(readState(f.root).current, launcherId);
+        assert.equal(
+          (await verifyPackageAsync(active, { trees: false })).id,
+          launcherId,
+        );
+        assert.equal(recover(f.root), true);
+        assert.equal(recover(f.root), false);
+      }
+      assert.equal(
+        entered,
+        !['cancel', 'after-repair-backup', 'after-repair-file'].includes(stop),
+      );
+      assert.deepEqual(readState(f.root), state);
+      assert.equal(text(join(f.root, 'current.txt')).trim(), a.id);
+      assert.equal(
+        text(damaged),
+        stop === 'after-current-txt' ? original : 'damaged',
+      );
+      if (stop === 'after-current-txt') assert.equal(existsSync(extra), false);
+      else assert.equal(text(extra), 'original extra');
+      assert.deepEqual(
+        readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+        ['runtime log A'],
+      );
+      assert.deepEqual(staged(), []);
+      assert.equal(put(f, { name: 'a', isolated: true }).id, a.id);
+      assert.equal(verifyPackage(a.dir).id, a.id);
+      assert.equal(text(damaged), original);
+      assert.deepEqual(staged(), []);
+    },
+  );
+}
+
+test('Windows runtime log and incomplete original tree survive a failed repair', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const missing = join(a.dir, 'tools/pnpm/node_modules/pnpm');
+  rmSync(missing, { recursive: true });
+  assert.throws(
+    () => verifyPackage(a.dir, { trees: false }),
+    /pnpm version differs/,
+  );
+  assert.throws(
+    () =>
+      put(
+        f,
+        { name: 'a', isolated: true },
+        {
+          smoke() {
+            assert.equal(verifyPackage(a.dir).id, a.id);
+            throw new Error('retry incomplete tree');
+          },
+        },
+      ),
+    /retry incomplete tree/,
+  );
+  assert.equal(existsSync(missing), false);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+  assert.equal(put(f, { name: 'a', isolated: true }).id, a.id);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+});
+
+test('Windows runtime log and protected Python tree support repair and abort', (t) => {
+  const f = fixture(t);
+  const pkg = { name: 'with-python', isolated: true, pythonContent: 'python' };
+  const { id } = put(f, pkg);
+  const dir = join(f.root, 'versions', id);
+  const log = join(dir, cuaLog);
+  mkdirSync(dirname(log), { recursive: true });
+  writeFileSync(log, 'runtime log');
+  const missing = join(dir, 'runtime/python/Lib/site-packages/fixture.py');
+  rmSync(missing);
+  assert.throws(
+    () =>
+      put(f, pkg, {
+        smoke() {
+          assert.equal(verifyPackage(dir).id, id);
+          throw new Error('abort Python repair');
+        },
+      }),
+    /abort Python repair/,
+  );
+  assert.equal(existsSync(missing), false);
+  assert.equal(put(f, pkg).id, id);
+  assert.equal(verifyPackage(dir).id, id);
+  assert.equal(text(missing), 'pass');
+  assert.equal(readdirSync(dir + '.runtime-logs').length, 1);
+});
+
+test('Windows runtime log stays in place when rollback cannot read the old manifest', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+  writeFileSync(join(a.dir, 'manifest.json'), '{');
+  assert.throws(
+    () => rollback({ root: f.root, smoke: noSmoke }),
+    /manifest.json is not valid JSON/,
+  );
+  assert.equal(readState(f.root).current, b.id);
+  assert.equal(text(a.log), 'runtime log A');
+  assert.equal(existsSync(a.archive), false);
+});
+
+test('Windows runtime log is retained for diagnosis if the rollback smoke check fails', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+  assert.throws(
+    () =>
+      rollback({
+        root: f.root,
+        smoke() {
+          throw new Error('smoke interrupted');
+        },
+      }),
+    /smoke interrupted/,
+  );
+  assert.equal(readState(f.root).current, b.id);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, a.id);
+});
+
+for (const failure of [
+  'unexpected sibling',
+  'changed dependency',
+  'hard link',
+  'archive is a link',
+]) {
+  test(
+    'Windows runtime log cannot mask ' + failure + ' during rollback',
+    (t) => {
+      const f = fixture(t);
+      const a = installedWithLog(f);
+      const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+      const outside = join(f.base, 'unrelated');
+      mkdirSync(outside);
+      if (failure === 'unexpected sibling')
+        writeFileSync(a.log + '.1', 'unexpected');
+      if (failure === 'changed dependency')
+        writeFileSync(
+          join(a.dir, 'upstream/app/node_modules/@deepseek-ai/dsh/index.js'),
+          'changed',
+        );
+      if (failure === 'hard link') fs.linkSync(a.log, join(outside, 'linked'));
+      if (failure === 'archive is a link')
+        fs.symlinkSync(outside, a.archive, 'junction');
+      const files = readdirSync(outside);
+      assert.throws(() => rollback({ root: f.root, smoke: noSmoke }));
+      assert.equal(readState(f.root).current, b.id);
+      assert.equal(text(a.log), 'runtime log A');
+      assert.deepEqual(readdirSync(outside), files);
+      if (failure !== 'archive is a link')
+        assert.equal(existsSync(a.archive), false);
+    },
+  );
+}
+
+test('Windows runtime log is rejected in a fresh package', (t) => {
+  const f = fixture(t);
+  const { dir } = buildPayload(f.base, { name: 'a', isolated: true });
+  const file = join(dir, cuaLog);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, 'not a runtime file');
+  assert.throws(
+    () =>
+      install({
+        payload: dir,
+        root: f.root,
+        dataHome: f.dataHome,
+        smoke: noSmoke,
+      }),
+    /distributed files differ/,
+  );
+  assert.equal(text(file), 'not a runtime file');
+  assert.equal(readState(f.root), null);
 });
 
 test('rollback restores previous version, plugin files and launchers', (t) => {

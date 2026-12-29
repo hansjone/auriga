@@ -1224,6 +1224,10 @@ export function createUpdater({
         let preparedMeta = null;
         const canPrestage =
           defer &&
+          // Pre-staging may replace an invalid target. Leave both registered
+          // versions intact until the stopped installer can preserve their logs.
+          body.packageId !== state.current &&
+          body.packageId !== state.previous &&
           extract === extractArchive &&
           (isZipSetupArchive(archive) || isGzipDesktopPackage(archive));
         if (canPrestage) {
@@ -1341,6 +1345,10 @@ export function createUpdater({
             manifest.bundleVersion !== body.version
           )
             throw new Error('package ID/version mismatch');
+          // Applying a deferred, non-prestaged update re-verifies and extracts
+          // the signed archive. Do not queue a second, unused full copy.
+          if (defer && extract === extractArchive)
+            rmSync(join(temporary, 'unpacked'), RM_DIR_RETRY);
         }
         progress('verifying', { stage: 'check-release' });
         installStage = 'check-release';

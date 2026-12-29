@@ -89,6 +89,8 @@ import { guardedCommand, prepareStrictGuard } from './strict-guard.mjs';
  */
 import {
   chmodSync,
+  constants as fsConstants,
+  copyFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -124,6 +126,8 @@ import { homedir, tmpdir } from 'node:os';
 import {
   PRODUCT,
   computeId,
+  sha256File,
+  treeDigest,
   verifyPackage,
   verifyPackageAsync,
   verifyPackageManifest,
@@ -143,6 +147,7 @@ import {
 import { ensureDataHomeWritable } from './data-home-access.mjs';
 import { snapshotProfileBackup } from './profile-backup.mjs';
 import { relocateWinHelperIfInside, setWinHelperPath } from './win-helper.mjs';
+import { desktopPlatform } from './desktop-platform.mjs';
 
 export const PROFILE = 'auriga';
 /** Fixed loopback port for the published Auriga desktop DSH web UI. */
@@ -362,6 +367,110 @@ const writeJsonAtomic = (file, value) =>
 
 export function versionDir(root, id) {
   return join(root, 'versions', id);
+}
+
+const windowsCuaLog =
+  'upstream/app/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.log';
+
+function isRegisteredVersion(state, id) {
+  return Boolean(state && (id === state.current || id === state.previous));
+}
+
+function assertVersionPath(root, file) {
+  assertLocalPath(file);
+  if (
+    existsSync(file) &&
+    norm(realpathSync.native(file)) !==
+      norm(join(realpathSync.native(root), relative(root, file)))
+  )
+    throw new Error('Unexpected installed version path');
+}
+
+// Recheck metadata even on a retry where the log has already been archived.
+function verifyVersionDirectory(dir, id, expectedTarget) {
+  const m = verifyPackage(dir);
+  // target is not covered by computeId, but the bundled Node path is.
+  const node =
+    m.target === 'win-x64'
+      ? 'upstream/node/node.exe'
+      : 'upstream/node/bin/node';
+  if (
+    m.id !== id ||
+    desktopPlatform(m.target).target !== m.target ||
+    !m.files.some((entry) => entry.path === node) ||
+    (expectedTarget !== undefined && m.target !== expectedTarget)
+  )
+    throw new Error('Installed version metadata mismatch');
+  return m;
+}
+
+// Only stopped, previously installed versions may have a runtime log beside
+// the native helper. Keep incoming packages and live pre-staging strict.
+function verifyStoppedVersion(root, id, state, replacement = null) {
+  const dir = versionDir(root, id);
+  try {
+    return verifyVersionDirectory(dir, id, replacement?.target);
+  } catch (failure) {
+    const log = join(dir, windowsCuaLog);
+    if (!isRegisteredVersion(state, id) || !existsSync(log)) {
+      if (replacement) return null;
+      throw failure;
+    }
+    if (!/^[0-9][a-zA-Z0-9.+-]*$/.test(id)) throw failure;
+    const archive = dir + '.runtime-logs';
+    assertVersionPath(root, log);
+    assertVersionPath(root, archive);
+    const info = lstatSync(log);
+    if (
+      !info.isFile() ||
+      info.nlink !== 1 ||
+      (replacement && replacement.target !== 'win-x64')
+    )
+      throw failure;
+    let manifest;
+    let replaceDamaged = false;
+    try {
+      manifest = verifyPackageManifest(dir);
+      // The platform is not part of computeId. A damaged target field
+      // requires reconstruction just like a malformed installed manifest.
+      if (manifest.target !== 'win-x64') throw failure;
+    } catch (error) {
+      if (!replacement) throw error;
+      // Only a known replacement of the same version can repair a broken
+      // manifest. Never reuse that installed directory, even after moving the log.
+      manifest = replacement;
+      replaceDamaged = true;
+    }
+    if (
+      manifest.id !== id ||
+      manifest.target !== 'win-x64' ||
+      manifest.files.some((item) => item.path === windowsCuaLog)
+    )
+      throw failure;
+    const created = mkdirSync(archive, { recursive: true }) !== undefined;
+    assertVersionPath(root, archive);
+    const saved = join(archive, 'dsh-cua-windows-' + randomUUID() + '.log');
+    let moved = false;
+    try {
+      renameWithRetry(log, saved);
+      moved = true;
+      if (replaceDamaged) return null;
+      // No file or extension is excluded from the manifest check.
+      return verifyVersionDirectory(dir, id, 'win-x64');
+    } catch (error) {
+      // A reinstall can still stage a clean copy of a damaged version.
+      // Only the failed installed tree is replaced. Rollback has no such copy.
+      if (moved && replacement) return null;
+      cleanupAfterFailure(error, 'restore Windows CUA log', () => {
+        if (moved) {
+          if (existsSync(log)) throw new Error('Runtime log was recreated');
+          renameWithRetry(saved, log);
+        }
+        if (created) removeEmptyDirSafe(archive);
+      });
+      throw error;
+    }
+  }
 }
 
 export function readState(root) {
@@ -1308,8 +1417,137 @@ function cleanupAfterFailure(original, stage, cleanup) {
   }
 }
 
+// A repair publishes into a path that is still referenced by install.json.
+// Keep its previous contents on the same volume until both pointers commit.
+function repairBackup(root, txn) {
+  if (!Object.hasOwn(txn, 'repairId')) return null;
+  if (
+    txn.freshVersion ||
+    !isRegisteredVersion(txn.from, txn.to) ||
+    typeof txn.to !== 'string' ||
+    !/^[0-9][a-zA-Z0-9.+-]*$/.test(txn.to) ||
+    typeof txn.repairId !== 'string' ||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(txn.repairId)
+  )
+    throw new Error('Invalid registered version repair');
+  const target = versionDir(root, txn.to);
+  const backup = versionDir(root, '.repair-' + txn.repairId);
+  for (const file of [target, backup, backup + '.partial']) {
+    assertVersionPath(root, file);
+    if (existsSync(file) && !lstatSync(file).isDirectory())
+      throw new Error('Invalid repair directory');
+  }
+  return backup;
+}
+
+function repairEntry(path) {
+  const info = lstatSync(path);
+  if (!info.isDirectory() && !info.isFile())
+    throw new Error('Unexpected link or special file in registered version');
+  return info;
+}
+
+function copyRepairTree(from, to, checkpoint) {
+  cpSync(from, to, {
+    recursive: true,
+    filter(path) {
+      checkpoint();
+      repairEntry(path);
+      return true;
+    },
+  });
+}
+
+// current.txt and install.json can both name this directory. Never move it
+// out of their reach, even briefly. Copy only differences, using the same
+// procedure to restore a complete backup after interruption. Neither source
+// is consumed, so automatic retries and interrupted recovery are replayable.
+function reconcileVersion(
+  source,
+  target,
+  scratch,
+  changed = noFault,
+  checkpoint = noFault,
+) {
+  mkdirSync(scratch);
+  const temp = join(scratch, 'file');
+  const python = 'runtime/python';
+  const walk = (from, to) => {
+    const old = new Map(
+      readdirSync(to).map((name) => [norm(join(to, name)), name]),
+    );
+    for (const name of readdirSync(from)) {
+      checkpoint();
+      const input = join(from, name);
+      const output = join(to, name);
+      const src = repairEntry(input);
+      const dst = old.delete(norm(output)) ? repairEntry(output) : null;
+      if (dst && src.isDirectory() !== dst.isDirectory())
+        throw new Error('Conflicting entry types in registered version');
+      if (src.isDirectory()) {
+        // A sealed Windows Python tree denies child writes. If damaged,
+        // prepare and seal a complete replacement before touching that tree.
+        if (process.platform === 'win32' && input === join(source, python)) {
+          if (
+            dst &&
+            treeDigest(source, python).sha256 ===
+              treeDigest(target, python).sha256
+          )
+            continue;
+          createPythonDirectory(scratch);
+          const next = join(scratch, python);
+          copyRepairTree(input, next, checkpoint);
+          protectPythonDirectory(scratch);
+          checkpoint();
+          if (dst) renameWithRetry(output, join(scratch, 'old-python'));
+          renameWithRetry(next, output);
+          changed('after-repair-file');
+          continue;
+        }
+        if (!dst) mkdirSync(output);
+        walk(input, output);
+        continue;
+      }
+      if (
+        dst &&
+        dst.size === src.size &&
+        sha256File(input) === sha256File(output)
+      )
+        continue;
+      copyFileSync(input, temp, fsConstants.COPYFILE_EXCL);
+      renameWithRetry(temp, output);
+      changed('after-repair-file');
+    }
+    for (const name of old.values()) {
+      const extra = join(to, name);
+      repairEntry(extra);
+      rmWithRetry(extra, { recursive: true, force: true });
+      changed('after-repair-file');
+    }
+  };
+  walk(source, target);
+  rmWithRetry(scratch, { recursive: true, force: true });
+  protectPythonDirectory(target);
+}
+
 /** Put everything back as it was before the transaction started. */
 function abort(root, dataHome, txn) {
+  const backup = repairBackup(root, txn);
+  if (backup) {
+    const target = versionDir(root, txn.to);
+    const scratch = backup + '.partial';
+    if (!existsSync(target))
+      throw new Error('Missing original version during repair');
+    rmWithRetry(scratch, { recursive: true, force: true });
+    if (existsSync(backup)) {
+      if (txn.from.current !== txn.to)
+        writeState(root, { dataHome, ...txn.from });
+      reconcileVersion(backup, target, scratch);
+      // Retire the complete snapshot atomically before removing any files.
+      renameWithRetry(backup, scratch);
+      rmWithRetry(scratch, { recursive: true, force: true });
+    }
+  }
   restoreLaunchers(root);
   // Never replay legacy profile backups: they may overwrite user-managed plugins.
   if (!txn.profileExisted)
@@ -1333,6 +1571,9 @@ function finish(root) {
   try {
     const state = readState(root);
     const keep = new Set([state.current, state.previous].filter(Boolean));
+    for (const id of [state.current, state.previous]) {
+      if (id) keep.add(id + '.runtime-logs');
+    }
     const preparedFile = join(root, 'desktop-pending', 'prepared.json');
     if (existsSync(preparedFile)) {
       try {
@@ -1416,6 +1657,7 @@ function transition({
   from,
   toId,
   fresh,
+  repair = false,
   target,
   apply,
   fault,
@@ -1440,13 +1682,19 @@ function transition({
     label,
     profileExisted,
     freshVersion: fresh,
+    ...(repair ? { repairId: randomUUID() } : {}),
   };
+  const backup = repairBackup(root, txn);
+  if (backup && (existsSync(backup) || existsSync(backup + '.partial')))
+    throw new Error('Repair backup already exists');
   writeJsonAtomic(txnFile(root), txn);
   try {
     fault('after-backup');
-    apply();
+    apply(backup);
     fault('after-apply');
-    writeJsonAtomic(txnFile(root), { ...txn, phase: 'commit' });
+    // Same-version pointers can already match before a repair has started.
+    // Its commit marker must follow the launcher and pointer writes.
+    if (!repair) writeJsonAtomic(txnFile(root), { ...txn, phase: 'commit' });
     writeLaunchers(root, target, fault);
     fault('after-launchers');
     const previous =
@@ -1459,6 +1707,7 @@ function transition({
     });
     fault('after-install-json');
     writeAtomic(join(root, 'current.txt'), toId + '\n');
+    if (repair) writeJsonAtomic(txnFile(root), { ...txn, phase: 'commit' });
     fault('after-current-txt');
   } catch (error) {
     if (!(error instanceof CrashError))
@@ -2143,21 +2392,20 @@ function installStopped({
     previous = state?.current ?? null;
     const target = versionDir(root, id);
     let fresh = !existsSync(target);
-    if (!fresh) {
-      if (!(
-        prestaged &&
-        preverifiedManifest &&
-        preverifiedManifest.id === id
-      )) {
-        try {
-          verifyPackage(target);
-        } catch {
-          rmWithRetry(target, { recursive: true, force: true });
-          fresh = true;
-        }
+    let repair = false;
+    const prepared = prestaged && preverifiedManifest?.id === id;
+    if (
+      !fresh &&
+      !prepared &&
+      !verifyStoppedVersion(root, id, state, manifest)
+    ) {
+      repair = isRegisteredVersion(state, id);
+      if (!repair) {
+        rmWithRetry(target, { recursive: true, force: true });
+        fresh = true;
       }
     }
-    if (fresh) {
+    const stage = () => {
       const staging = `${target}.partial`;
       rmWithRetry(staging, { recursive: true, force: true });
       let moved = false;
@@ -2215,11 +2463,11 @@ function installStopped({
         });
         throw error;
       }
-    }
-    if (!fresh) {
+    };
+    if (fresh) stage();
+    else if (!repair) {
       assertGuardianCompatible(target, dataHome);
-      if (!(prestaged && preverifiedManifest && preverifiedManifest.id === id))
-        protectPythonDirectory(target);
+      if (!prepared) protectPythonDirectory(target);
     }
     transition({
       root,
@@ -2227,10 +2475,29 @@ function installStopped({
       from: state,
       toId: id,
       fresh,
+      repair,
       target,
       fault,
       dataOwner,
-      apply() {
+      apply(backup) {
+        if (backup) {
+          const scratch = backup + '.partial';
+          progress('copy', 0);
+          checkpoint();
+          verifyVersionDirectory(payload, id, manifest.target);
+          copyRepairTree(target, scratch, checkpoint);
+          protectPythonDirectory(scratch);
+          renameVersionDirectory(scratch, backup, {
+            progress,
+            checkpoint,
+            onRename,
+          });
+          fault('after-repair-backup');
+          reconcileVersion(payload, target, scratch, fault, checkpoint);
+          progress('verify-copy', 0);
+          verifyVersionDirectory(target, id, manifest.target);
+          checkpoint();
+        }
         progress('profile', 0);
         created.profile = !existsSync(profileDir(dataHome));
         const isolated = scopedCore(target);
@@ -2303,7 +2570,7 @@ function rollbackStopped({
   const dir = versionDir(root, state.previous);
   if (!existsSync(dir))
     throw new Error(`previous version missing: ${state.previous}`);
-  const rollbackManifest = verifyPackage(dir);
+  const rollbackManifest = verifyStoppedVersion(root, state.previous, state);
   assertProxyCompatible(rollbackManifest, state.dataHome);
   const currentTrust = boundSiteTrust(root, versionDir(root, state.current));
   if (
@@ -2807,16 +3074,17 @@ async function launchLocked({
     () => processTreeModule.primeStartupProbe?.(initial.dataHome),
     { optional: true },
   );
-  const initialManifest = await track('release_verify', async () => {
-    const manifest = await verifyPackageAsync(
-      versionDir(root, initial.current),
-      { trees: false },
-    );
-    if (manifest.id !== initial.current)
-      throw new Error('installed release does not match its version pointer');
-    log.setVersion(manifest.bundleVersion);
-    return manifest;
-  });
+  const verifyActive = (id, label = 'installed') =>
+    track('release_verify', async () => {
+      const manifest = await verifyPackageAsync(versionDir(root, id), {
+        trees: false,
+      });
+      if (manifest.id !== id)
+        throw new Error(label + ' release does not match its version pointer');
+      log.setVersion(manifest.bundleVersion);
+      return manifest;
+    });
+  const initialManifest = await verifyActive(initial.current);
   await track('ntfs_check', () => assertNTFS(initial.dataHome));
   const { tree, writers, owner } = await track('guardian_prepare', () => {
     const tree = new ProcessTree(initial.dataHome);
@@ -2852,8 +3120,15 @@ async function launchLocked({
     session = await track('singleton', () =>
       desktopSession(root, writers.staleSession),
     );
-    recover(root);
+    const recovered = recover(root);
     const current = readState(root);
+    if (!current) throw new Error('installation state missing');
+    // A repair can restore different contents under the same ID. Verify the
+    // recovered files before reading release defaults or applying any update.
+    const currentManifest =
+      recovered || current.current !== initial.current
+        ? await verifyActive(current.current)
+        : initialManifest;
     revokeForeignDataClaim(root, current.dataHome, current.dataOwner);
     cleanupDownloads(root);
     const { applyPending } = await import('./update.mjs');
@@ -2867,13 +3142,7 @@ async function launchLocked({
     const preUpdateFetch = createControlledFetch(
       sessionProxyConfig(preUpdateProxyStore),
       {},
-      boundSiteTrust(
-        root,
-        currentDir,
-        current.current === initial.current
-          ? initialManifest.bundleVersion
-          : undefined,
-      ),
+      boundSiteTrust(root, currentDir, currentManifest.bundleVersion),
     );
     const apply = async (verifiedCurrentManifest) => {
       const finish = log.start('pending_update');
@@ -2950,23 +3219,15 @@ async function launchLocked({
         return false;
       }
     };
-    const updatedBeforeLaunch = await apply(initialManifest);
+    const updatedBeforeLaunch = await apply(currentManifest);
     if (control?.requested) return 0;
     const state = readState(root);
     const dir = versionDir(root, state.current);
     const switched = updatedBeforeLaunch || state.current !== initial.current;
-    // Only re-verify if an update transaction actually switched versions.
-    const activeManifest = switched
-      ? await track('release_verify', async () => {
-          const manifest = await verifyPackageAsync(dir, { trees: false });
-          if (manifest.id !== state.current)
-            throw new Error(
-              'updated release does not match its version pointer',
-            );
-          log.setVersion(manifest.bundleVersion);
-          return manifest;
-        })
-      : initialManifest;
+    const activeManifest =
+      updatedBeforeLaunch || state.current !== current.current
+        ? await verifyActive(state.current, 'updated')
+        : currentManifest;
     syncBundledUacConfig(profileDir(state.dataHome), dir);
     await track('guardian_prepare', async () => {
       if (switched) {

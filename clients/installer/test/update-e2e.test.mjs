@@ -8,6 +8,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import {
   cpSync,
   mkdirSync,
+  readdirSync,
   writeFileSync,
   readFileSync,
   existsSync,
@@ -366,6 +367,93 @@ test('后台预备 versions/<id>、多次发版单槽位覆盖清理、重启瞬
       'utf8',
     ),
     'py-v3',
+  );
+
+  await t.test(
+    'Windows runtime log survives a background update to the previous version',
+    async () => {
+      const dir = versionDir(root, v3.id);
+      const bin = join(
+        dir,
+        'upstream/app/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64',
+      );
+      const log = join(bin, 'dsh-cua-windows.log');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(log, 'prior release');
+      rollback({ root, smoke: () => {} });
+      assert.equal(readState(root).current, v1.id);
+      assert.equal(readState(root).previous, v3.id);
+      const damaged = join(
+        dir,
+        'upstream/app/node_modules/@deepseek-ai/dsh/index.js',
+      );
+      const original = readFileSync(damaged, 'utf8');
+      writeFileSync(damaged, 'old version');
+
+      // Re-offer the same payload after the local rollback. Keep both registered
+      // directories untouched while the client is still serving the older version.
+      activePkg = pack(v3, 'v3-again', 4);
+      await updater.check();
+      const queued = await updater.update({ background: true });
+      assert.equal(queued.queued, true);
+      assert.equal(existsSync(log), true);
+      assert.equal(readFileSync(log, 'utf8'), 'prior release');
+      assert.equal(queued.prepared, false);
+      assert.equal(
+        existsSync(join(root, 'desktop-pending', 'unpacked')),
+        false,
+      );
+      assert.equal(
+        existsSync(join(root, 'desktop-pending', 'prepared.json')),
+        false,
+      );
+      assert.equal(readState(root).current, v1.id);
+
+      await assert.rejects(
+        applyPending(root, {
+          publicKey: keys.publicKey,
+          request,
+          smoke() {
+            throw new Error('failed restart');
+          },
+        }),
+        /failed restart/,
+      );
+      assert.equal(readState(root).current, v1.id);
+      assert.equal(readState(root).previous, v3.id);
+      assert.equal(readFileSync(damaged, 'utf8'), 'old version');
+      assert.equal(existsSync(join(root, 'desktop-pending')), true);
+
+      const steps = [];
+      let attempts = 0;
+      assert.equal(
+        await applyPending(root, {
+          publicKey: keys.publicKey,
+          request,
+          smoke() {
+            if (++attempts === 1)
+              throw Object.assign(new Error('temporary lock'), {
+                code: 'EBUSY',
+              });
+          },
+          onState: (e) => steps.push(e.stage),
+        }),
+        true,
+      );
+      assert.equal(attempts, 2);
+      assert.ok(steps.includes('verify-archive'));
+      assert.equal(readState(root).current, v3.id);
+      assert.equal(readState(root).previous, v1.id);
+      assert.equal(existsSync(log), false);
+      assert.equal(readFileSync(damaged, 'utf8'), original);
+      const saved = dir + '.runtime-logs';
+      assert.deepEqual(
+        readdirSync(saved).map((file) =>
+          readFileSync(join(saved, file), 'utf8'),
+        ),
+        ['prior release'],
+      );
+    },
   );
 });
 
