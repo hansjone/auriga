@@ -1355,6 +1355,7 @@ sealed class TrayApp : ApplicationContext
             case "copy": return Desktop.T("正在复制程序文件…", "Copying application files...");
             case "verify-copy": return Desktop.T("正在校验已复制的文件…", "Verifying copied files...");
             case "wait-files": return Desktop.T("正在等待系统释放文件占用，最多等待 30 秒…", "Waiting for files to be released (up to 30 seconds)...");
+            case "profile-backup": return Desktop.T("正在备份用户配置与插件…", "Backing up settings and plugins...");
             case "profile": return Desktop.T("正在同步配置与插件…", "Syncing settings and plugins...");
             case "smoke": return Desktop.T("正在验证新版本能否启动…", "Verifying new version startup...");
             case "commit": return Desktop.T("正在切换至新版本…", "Switching to new version...");

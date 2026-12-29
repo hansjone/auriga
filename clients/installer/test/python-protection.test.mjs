@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +17,7 @@ import {
   versionDir,
   launch,
 } from '../runtime/core.mjs';
-import { verifyPackage } from '../runtime/verify.mjs';
+import { verifyPackage, verifyPackageAsync } from '../runtime/verify.mjs';
 import {
   createPythonDirectory,
   protectPythonDirectory,
@@ -61,6 +67,20 @@ function assertNodeWriteDenials(runtime) {
   assert.equal(proof.restore, -1);
   return proof;
 }
+
+test('a directory replacing a listed Python file retains the reinstall diagnosis in both verifiers', async (t) => {
+  const payload = buildPayload(tempBase(t), { pythonContent: 'python' });
+  const path = join(payload.dir, 'runtime/python/python.exe');
+  rmSync(path);
+  mkdirSync(path);
+  const expected = {
+    code: 'desktop.python_runtime_modified',
+    repair: 'reinstall',
+    pathCategory: 'python-runtime',
+  };
+  assert.throws(() => verifyPackage(payload.dir), expected);
+  await assert.rejects(verifyPackageAsync(payload.dir), expected);
+});
 
 test('Python unexpected files provide a stable diagnosis and reinstall repair instruction', (t) => {
   const payload = buildPayload(tempBase(t), { pythonContent: 'python' });

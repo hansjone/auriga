@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { install, readState, versionDir } from '../runtime/core.mjs';
@@ -63,6 +69,12 @@ for (const tampered of [false, true])
     assert.equal(verifyPackage(old.dir).id, old.id);
     install({ payload: old.dir, root, dataHome, smoke: () => {} });
 
+    const retired = join(
+      root,
+      'versions/.retired-a1111111-2222-4333-8444-555555555555',
+    );
+    mkdirSync(retired);
+    writeFileSync(join(retired, 'old'), 'previously retired');
     // Copy only into the private temporary fixture; isolate OS/process and
     // update transport boundaries, never the launch implementation or verifier.
     cpSync(new URL('../runtime/', import.meta.url), runtime, {
@@ -103,13 +115,32 @@ for (const tampered of [false, true])
     writeFileSync(
       join(runtime, 'desktop-supervision.mjs'),
       `${record}
-        export async function superviseDsh() { record('supervise'); return 0; }`,
+        import { EventEmitter } from 'node:events';
+        import { existsSync } from 'node:fs';
+        import { setTimeout as delay } from 'node:timers/promises';
+        export async function superviseDsh({attach}) {
+          record('supervise');
+          const retired = ${JSON.stringify(retired)};
+          const child = Object.assign(new EventEmitter(), { connected: true });
+          await attach(child);
+          if (!existsSync(retired)) throw new Error('cleanup ran before readiness');
+          const message = { aurigaDesktop:'runtime-ready', path:${JSON.stringify(versionDir(root, old.id))} };
+          child.emit('message', message);
+          child.emit('message', message);
+          for (let i=0; i<250 && existsSync(retired); i++) await delay(20);
+          if (existsSync(retired)) throw new Error('cleanup not triggered');
+          if (!existsSync(message.path)) throw new Error('IPC path accepted');
+          return 0;
+        }`,
     );
     writeFileSync(
       join(runtime, 'update.mjs'),
       `${record}
         import { cpSync, readFileSync, writeFileSync } from 'node:fs';
         import { join } from 'node:path';
+        export function logUpdateTiming(root, detail) {
+          if (detail.stage === 'runtime-ready') record('runtime-ready');
+        }
         let applied = false;
         export async function applyPending(root) {
           if (applied) return false;
@@ -142,6 +173,7 @@ for (const tampered of [false, true])
       .split('\n')
       .map(JSON.parse);
     assert.equal(readState(root).current, next.id);
+    assert.equal(existsSync(retired), tampered);
     assert.equal(existsSync(join(root, 'desktop-session.json')), false);
     assert.ok(!events.includes('old-prepare'));
     for (const release of ['old', 'new']) {
@@ -160,6 +192,7 @@ for (const tampered of [false, true])
             'new-prepare',
             'new-reconcile',
             'supervise',
+            'runtime-ready',
           ],
     );
   });
