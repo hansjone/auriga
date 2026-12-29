@@ -256,7 +256,7 @@ it.each(['beta', 'missing', 'failure', 'wrong-platform', 'wrong-channel'])(
       global: { plugins: [createAurigaI18n('zh-CN')] },
     });
     await flushPromises();
-    const win = wrapper.get('[data-platform="win-x64"]');
+    const win = wrapper.find('[data-platform="win-x64"]');
     expect(api.get.mock.calls.some(([path]) => path.includes('beta'))).toBe(
       scenario !== 'failure',
     );
@@ -265,11 +265,14 @@ it.each(['beta', 'missing', 'failure', 'wrong-platform', 'wrong-channel'])(
       expect(win.get('a').attributes('href')).toBe(
         '/api/resource/v1/desktop/packages/9',
       );
+    } else if (scenario === 'missing') {
+      expect(win.exists()).toBe(false);
+      expect(
+        wrapper.get('[data-platform="linux-x64"] a').attributes('href'),
+      ).toContain('/packages/8');
     } else {
       expect(win.find('a').exists()).toBe(false);
-      expect(win.text()).toContain(
-        scenario === 'missing' ? '暂无可用版本' : '无法读取版本',
-      );
+      expect(win.text()).toContain('无法读取版本');
     }
     wrapper.unmount();
   },
@@ -352,35 +355,40 @@ it.each(['wrong-platform', 'failure', 'stable'])(
   },
 );
 
-it('Linux 两个渠道均未发布时支持单独重试，不改变 Windows 链接', async () => {
-  let available = false;
-  api.get.mockClear();
-  api.get.mockImplementation(async (path: string) => {
-    if (!path.includes('linux-x64')) return manifest;
-    if (!available)
-      throw new ApiError({
-        title: 'Missing',
-        status: 404,
-        code: 'common.not_found',
+it.each(['hero', 'compact'] as const)(
+  '两个渠道均未发布时隐藏平台，全部未发布时隐藏整个下载区 (%s)',
+  async (variant) => {
+    const missing = new ApiError({
+      title: 'Missing',
+      status: 404,
+      code: 'common.not_found',
+    });
+    for (const hasWindows of [true, false]) {
+      api.get.mockClear();
+      api.get.mockImplementation(async (path: string) => {
+        if (hasWindows && path.includes('win-x64')) return manifest;
+        throw missing;
       });
-    return { ...manifest, platform: 'linux-x64', sequence: 11 };
-  });
-  const wrapper = mount(DesktopDownload, {
-    global: { plugins: [createAurigaI18n('zh-CN')] },
-  });
-  await flushPromises();
-  const linux = wrapper.get('[data-platform="linux-x64"]');
-  expect(linux.text()).toContain('暂无可用版本');
-  available = true;
-  await linux.get('button').trigger('click');
-  await flushPromises();
-  expect(linux.get('a').attributes('href')).toContain('/packages/11');
-  expect(
-    api.get.mock.calls.filter(([path]) => path.includes('win-x64')),
-  ).toHaveLength(1);
-  wrapper.unmount();
-});
-
+      const wrapper = mount(DesktopDownload, {
+        props: { variant },
+        slots: { default: '<h2>桌面客户端</h2>' },
+        global: { plugins: [createAurigaI18n('zh-CN')] },
+      });
+      expect(wrapper.find('[data-platform]').exists()).toBe(false);
+      await flushPromises();
+      expect(api.get).toHaveBeenCalledTimes(hasWindows ? 3 : 4);
+      expect(wrapper.find('section').exists()).toBe(hasWindows);
+      expect(wrapper.find('h2').exists()).toBe(hasWindows);
+      expect(wrapper.find('[data-platform="linux-x64"]').exists()).toBe(false);
+      expect(wrapper.text()).not.toMatch(/暂无可用版本|Linux|重试/);
+      if (hasWindows)
+        expect(wrapper.get('a').attributes('href')).toBe(
+          '/api/resource/v1/desktop/packages/4',
+        );
+      wrapper.unmount();
+    }
+  },
+);
 it.each(['zh-CN', 'en'] as const)(
   '工作台直接展示版本与大小，下载与校验操作独立 (%s)',
   async (locale) => {

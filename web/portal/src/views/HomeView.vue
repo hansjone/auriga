@@ -244,10 +244,13 @@ async function logout() {
       </div>
       <template v-if="me">
         <CloudAgentList v-if="!signingOut" />
-        <section class="downloads-row" aria-labelledby="desktop-title">
+        <DesktopDownload
+          class="downloads-row"
+          variant="compact"
+          aria-labelledby="desktop-title"
+        >
           <h2 id="desktop-title">{{ portalT('desktopTitle') }}</h2>
-          <DesktopDownload class="downloads" variant="compact" />
-        </section>
+        </DesktopDownload>
       </template>
     </div>
   </div>

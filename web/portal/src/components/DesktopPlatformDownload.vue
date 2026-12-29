@@ -12,6 +12,7 @@ const props = withDefaults(
   }>(),
   { variant: 'hero' },
 );
+const emit = defineEmits<{ visible: []; empty: [] }>();
 const platformName = computed(() =>
   props.platform === 'linux-x64' ? 'Linux x64' : 'Windows',
 );
@@ -21,11 +22,9 @@ const { t, locale } = useI18n({
     'zh-CN': {
       download: '下载 {platform} 版',
       downloadBeta: '下载 {platform} 公测版',
-      empty: '暂无可用版本',
       unavailable: '暂未开放下载',
       failed: '无法读取版本',
       retry: '重试',
-      check: '检查版本',
       get: '下载',
       beta: '公测版',
       details: '版本与校验信息',
@@ -42,11 +41,9 @@ const { t, locale } = useI18n({
     en: {
       download: 'Download for {platform}',
       downloadBeta: 'Download {platform} beta',
-      empty: 'No release available',
       unavailable: 'Downloads unavailable',
       failed: 'Could not load release',
       retry: 'Retry',
-      check: 'Check again',
       get: 'Download',
       beta: 'Beta',
       details: 'Release details',
@@ -69,7 +66,7 @@ const downloadLabel = computed(() =>
     platform: platformName.value,
   }),
 );
-const error = ref<'' | 'empty' | 'unavailable' | 'failed'>('');
+const error = ref<'' | 'unavailable' | 'failed'>('');
 const copyStatus = ref<'' | 'copied' | 'copyFailed'>('');
 const loading = ref(false);
 const details = ref<globalThis.HTMLDetailsElement>();
@@ -139,8 +136,9 @@ async function copyChecksum() {
   }
 }
 async function load() {
+  // Keep the initial check silent so an unpublished platform never flashes.
+  loading.value = error.value === 'failed';
   error.value = '';
-  loading.value = true;
   async function request(channel: Manifest['channel']) {
     const candidate = await desktopDownloadApi.get<Manifest>(
       `/api/resource/v1/desktop/latest?platform=${props.platform}&channel=${channel}`,
@@ -162,17 +160,23 @@ async function load() {
     if (isApiError(e) && (e.status === 401 || e.status === 403)) {
       error.value = 'unavailable';
     } else {
-      error.value = isApiError(e) && e.status === 404 ? 'empty' : 'failed';
+      if (isApiError(e) && e.status === 404) {
+        emit('empty');
+        return;
+      }
+      error.value = 'failed';
     }
   } finally {
     loading.value = false;
   }
+  emit('visible');
 }
 onMounted(load);
 </script>
 
 <template>
   <div
+    v-if="release || error || loading"
     class="platform-download"
     :class="`is-${variant}`"
     :data-platform="platform"
@@ -308,13 +312,13 @@ onMounted(load);
         <span>{{ t(error || 'loading') }}</span>
       </p>
       <button
-        v-if="!loading && error && error !== 'unavailable'"
+        v-if="error === 'failed'"
         type="button"
         class="retry-btn"
-        :aria-label="`${platformName} · ${t(error === 'empty' ? 'check' : 'retry')}`"
+        :aria-label="`${platformName} · ${t('retry')}`"
         @click="load"
       >
-        {{ t(error === 'empty' ? 'check' : 'retry') }}
+        {{ t('retry') }}
       </button>
     </template>
   </div>

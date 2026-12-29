@@ -10,16 +10,14 @@ const messages = {
   'zh-CN': {
     login: '登录',
     home: 'Auriga DSH 首页',
-    open: '登录云端工作台',
     title: '探索未至之境',
-    sub: '在浏览器中使用云端助手，或下载桌面客户端。',
+    sub: '打开云端工作台，与 AI 助手协作。',
   },
   en: {
     login: 'Sign in',
     home: 'Auriga DSH home',
-    open: 'Sign in to your workspace',
     title: 'Explore the uncharted',
-    sub: 'Use a cloud agent in your browser or download the desktop app.',
+    sub: 'Work with AI agents in your cloud workspace.',
   },
 };
 const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
@@ -42,7 +40,7 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
         >
           {{ locale === 'en' ? '中文' : 'EN' }}
         </button>
-        <a class="nav-login" href="/login">{{ copy.login }}</a>
+        <a class="sign-in" href="/login">{{ copy.login }}</a>
       </nav>
     </header>
 
@@ -50,7 +48,6 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
       <div class="hero-content">
         <h1>{{ copy.title }}</h1>
         <p class="hero-sub">{{ copy.sub }}</p>
-        <a class="sign-in" href="/login">{{ copy.open }}</a>
         <DesktopDownload class="hero-downloads" />
       </div>
     </section>
@@ -127,9 +124,9 @@ nav {
   background: transparent;
   color: #93a7be;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 500;
-  padding: 5px 10px;
+  padding: 8px 10px;
   border-radius: 7px;
   cursor: pointer;
   transition:
@@ -141,15 +138,6 @@ nav {
   color: #eef4fb;
   background: rgba(148, 184, 224, 0.08);
   border-color: rgba(148, 184, 224, 0.14);
-}
-.nav-login {
-  color: #eef4fb;
-  font-size: 14px;
-  text-decoration: none;
-  padding: 7px 12px;
-}
-.nav-login:hover {
-  text-decoration: underline;
 }
 .hero {
   position: relative;
@@ -180,17 +168,20 @@ h1 {
   color: #bdcfe4;
   font-size: clamp(15px, 1.4vw, 17px);
   line-height: 1.7;
-  margin: 0 auto 28px;
+  margin: 0 auto;
+  text-shadow:
+    0 1px 5px #04070e,
+    0 0 14px #04070e;
   text-wrap: balance;
 }
 .sign-in {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 46px;
-  padding: 0 26px;
-  border-radius: 10px;
-  font-size: 16px;
+  min-height: 36px;
+  padding: 0 19px;
+  border-radius: 8px;
+  font-size: 14px;
   font-weight: 600;
   text-decoration: none;
   color: #07342e;
@@ -200,7 +191,7 @@ h1 {
   background: #92f6e7;
 }
 .hero-downloads {
-  margin-top: clamp(36px, 7vh, 76px);
+  margin-top: clamp(32px, 6vh, 54px);
 }
 a:focus-visible,
 button:focus-visible {
@@ -217,7 +208,7 @@ button:focus-visible {
     font-size: 15px;
   }
   .hero {
-    padding-block: 24px 36px;
+    padding-block: 24px 48px;
   }
 }
 </style>

@@ -66,8 +66,8 @@ it('公共产品首页显示公开版本与下载入口', async () => {
       .exists(),
   ).toBe(false);
   expect(view.get('.sign-in').attributes('href')).toBe('/login');
-  expect(view.get('.sign-in').text()).toBe('登录云端工作台');
-  expect(view.get('.nav-login').attributes('href')).toBe('/login');
+  expect(view.findAll('a[href="/login"]')).toHaveLength(1);
+  expect(view.get('header nav .sign-in').text()).toBe('登录');
   expect(view.get('[data-platform="win-x64"] summary').text()).toContain(
     '0.1.0',
   );
@@ -104,7 +104,7 @@ it.each([401, 403])(
     }
     await view.get('button.language').trigger('click');
     expect(view.text()).toContain('Downloads unavailable');
-    expect(view.get('.sign-in').text()).toBe('Sign in to your workspace');
+    expect(view.get('header nav .sign-in').text()).toBe('Sign in');
     get.mockImplementation(async () => failed(401));
     await expect(apiClient.get('/api/iam/v1/me')).rejects.toMatchObject({
       status: 401,
@@ -134,7 +134,7 @@ it('一个平台的公测版未开放时另一个平台仍可下载', async () =
   view.unmount();
 });
 
-it('稳定版缺失时按平台回退到公测版，未发布的系统保留空状态', async () => {
+it('稳定版缺失时按平台回退到公测版，隐藏未发布的系统', async () => {
   const get = vi.fn(async (url: string) => {
     const query = new URL(url, globalThis.location.href).searchParams;
     if (query.get('platform') === 'win-x64' && query.get('channel') === 'beta')
@@ -146,9 +146,8 @@ it('稳定版缺失时按平台回退到公测版，未发布的系统保留空�
   expect(navigate).not.toHaveBeenCalled();
   expect(get).toHaveBeenCalledTimes(4);
   expect(view.text()).toContain('下载 Windows 公测版');
-  const linux = view.get('[data-platform="linux-x64"]');
-  expect(linux.get('[role=status]').text()).toContain('暂无可用版本');
-  expect(linux.get('button').text()).toBe('检查版本');
+  expect(view.find('[data-platform="linux-x64"]').exists()).toBe(false);
+  expect(view.text()).not.toContain('暂无可用版本');
   expect(view.findAll('.download-button')).toHaveLength(1);
   view.unmount();
 });

@@ -1,20 +1,34 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import { BRAND_NAME } from '@auriga/shared';
 import DesktopPlatformDownload from './DesktopPlatformDownload.vue';
 
 withDefaults(defineProps<{ variant?: 'hero' | 'compact' }>(), {
   variant: 'hero',
 });
+const platforms = ref<Array<'win-x64' | 'linux-x64'>>(['win-x64', 'linux-x64']);
+const hasResult = ref(false);
 </script>
 
 <template>
   <section
+    v-if="platforms.length"
+    v-show="hasResult"
     class="desktop-download"
     :class="`is-${variant}`"
     :aria-label="BRAND_NAME"
   >
-    <DesktopPlatformDownload platform="win-x64" :variant="variant" />
-    <DesktopPlatformDownload platform="linux-x64" :variant="variant" />
+    <slot />
+    <div class="platforms">
+      <DesktopPlatformDownload
+        v-for="platform in platforms"
+        :key="platform"
+        :platform="platform"
+        :variant="variant"
+        @visible="hasResult = true"
+        @empty="platforms = platforms.filter((item) => item !== platform)"
+      />
+    </div>
   </section>
 </template>
 
@@ -22,6 +36,8 @@ withDefaults(defineProps<{ variant?: 'hero' | 'compact' }>(), {
 .desktop-download {
   min-width: 0;
   text-align: left;
+}
+.platforms {
   border: 1px solid var(--portal-row-border);
   border-radius: 14px;
   background: var(--portal-row-bg);
