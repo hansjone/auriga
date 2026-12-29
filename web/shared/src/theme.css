@@ -2,7 +2,6 @@
 :host,
 [data-theme='dark'] {
   color-scheme: dark;
-  --auriga-mark-color: #fff;
   --auriga-bg: #040b13;
   --auriga-surface: rgba(20, 38, 56, 0.54);
   --auriga-text: #c8d1de;
@@ -41,7 +40,6 @@
 [data-theme='light'],
 :host([data-theme='light']) {
   color-scheme: light;
-  --auriga-mark-color: #000;
   --auriga-bg: #edf3f7;
   --auriga-surface: rgba(255, 255, 255, 0.64);
   --auriga-text: #172d40;

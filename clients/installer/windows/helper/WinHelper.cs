@@ -151,7 +151,9 @@ static class WinHelper
                     return 0;
                 case "shortcut-icon":
                     if (args.Length < 2) return 2;
-                    Console.WriteLine(Path.GetFileName(Auriga.Windows.DesktopShortcut.CacheIcon(args[1])));
+                    Console.WriteLine(Path.GetFileName(args.Length >= 3 && args[2] == "apps"
+                        ? Auriga.Windows.DesktopShortcut.CacheAppIcon(args[1])
+                        : Auriga.Windows.DesktopShortcut.CacheIcon(args[1])));
                     return 0;
                 case "shortcut-get-icon":
                     if (args.Length < 2) return 2;

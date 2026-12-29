@@ -67,11 +67,22 @@ namespace Auriga.Windows
         // which can be different from the user's app theme.
         public static bool DarkShell()
         {
+            return DarkTheme("SystemUsesLightTheme");
+        }
+
+        // The installed-apps list belongs to Settings, not Explorer.
+        public static bool DarkApps()
+        {
+            return DarkTheme("AppsUseLightTheme");
+        }
+
+        static bool DarkTheme(string setting)
+        {
             try
             {
                 return object.Equals(Microsoft.Win32.Registry.GetValue(
                     @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                    "SystemUsesLightTheme", 1), 0);
+                    setting, 1), 0);
             }
             catch (System.Security.SecurityException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
@@ -83,6 +94,11 @@ namespace Auriga.Windows
         public static string CacheIcon(string root)
         {
             return CacheIconForTheme(root, DarkShell());
+        }
+
+        public static string CacheAppIcon(string root)
+        {
+            return CacheIconForTheme(root, DarkApps());
         }
 
         internal static string CacheIconForTheme(string root, bool darkBackground)

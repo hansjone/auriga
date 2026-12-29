@@ -222,7 +222,7 @@ try {
       DisplayName = $BrandName
       DisplayVersion = $manifest.bundleVersion
       Publisher = 'Auriga'
-      DisplayIcon = $ico
+      DisplayIcon = (Get-DesktopShortcutIcon $InstallDir -ForApps)
       InstallDate = (Get-Date -Format 'yyyyMMdd')
       InstallLocation = $InstallDir
       UninstallString = $uninstall

@@ -798,6 +798,7 @@ sealed class TrayApp : ApplicationContext
     readonly NotifyIcon icon = new NotifyIcon();
     Icon trayIcon;
     bool darkShell;
+    bool darkApps;
     EventHandler displaySettingsChanged;
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly Control ui = new Control();
@@ -1071,7 +1072,8 @@ sealed class TrayApp : ApplicationContext
                     string ico = DesktopShortcut.CacheIcon(root);
                     if (Path.GetFileName(ico) == "auriga.ico" && File.Exists(ico))
                         Log("could not cache shortcut icon; using existing icon path");
-                    if (File.Exists(ico)) key.SetValue("DisplayIcon", ico);
+                    string appIcon = DesktopShortcut.CacheAppIcon(root);
+                    if (File.Exists(appIcon)) key.SetValue("DisplayIcon", appIcon);
                     EnsureShortcuts(ico, iconsOnly);
                 }
             });
@@ -2358,7 +2360,8 @@ sealed class TrayApp : ApplicationContext
     {
         Post(delegate
         {
-            if (exiting || ui.IsDisposed || DesktopShortcut.DarkShell() == darkShell) return;
+            if (exiting || ui.IsDisposed ||
+                (DesktopShortcut.DarkShell() == darkShell && DesktopShortcut.DarkApps() == darkApps)) return;
             ApplyTrayIcon();
         });
     }
@@ -2367,12 +2370,14 @@ sealed class TrayApp : ApplicationContext
     {
         if (exiting || ui.IsDisposed) return;
         bool dark = DesktopShortcut.DarkShell();
+        bool apps = DesktopShortcut.DarkApps();
         Icon next = Desktop.TrayIcon(dark);
         Icon prev = trayIcon;
         trayIcon = next;
         icon.Icon = next;
-        if (prev != null && dark != darkShell) StartShellRefreshThread(info, true);
+        if (prev != null && (dark != darkShell || apps != darkApps)) StartShellRefreshThread(info, true);
         darkShell = dark;
+        darkApps = apps;
         if (prev != null) { try { prev.Dispose(); } catch (Exception) { } }
     }
 

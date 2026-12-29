@@ -13628,7 +13628,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-home-brand svg { flex: none; }
 .auriga-brand-mark { --auriga-mark-color: #000; }
 @media (prefers-color-scheme: dark) { .auriga-brand-mark { --auriga-mark-color: #fff; } }
-body[data-ds-dark-theme] .auriga-brand-mark,
+body[data-ds-dark-theme] .auriga-brand-mark { --auriga-mark-color: #fff; }
+html[data-auriga-brand-scheme="dark"] .auriga-brand-mark { --auriga-mark-color: #fff; }
+html[data-auriga-brand-scheme="light"] .auriga-brand-mark { --auriga-mark-color: #000; }
 html[data-dsh-dream-skin-scheme="dark"] .auriga-brand-mark { --auriga-mark-color: #fff; }
 html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-color: #000; }
 .auriga-home-version {
@@ -14820,6 +14822,15 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
           theme: hostScheme(ctx.theme?.getTheme()),
           toast: undefined,
         };
+        // DSH can override the OS theme without enabling the optional skin.
+        // Feed all brand slots from the same live host snapshot.
+        const syncBrandScheme = (scheme) => {
+          const root = document.documentElement;
+          if (scheme) root?.setAttribute('data-auriga-brand-scheme', scheme);
+          else root?.removeAttribute('data-auriga-brand-scheme');
+        };
+        syncBrandScheme(state.theme);
+        own(() => syncBrandScheme(undefined));
         const emit = () => {
           if (!disposed) listeners.forEach((fn) => fn());
         };
@@ -14835,6 +14846,7 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
           () =>
             ctx.on('theme/change', (snapshot) => {
               state.theme = hostScheme(snapshot);
+              syncBrandScheme(state.theme);
               emit();
             }),
           'auriga-shell: theme',

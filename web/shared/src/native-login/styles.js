@@ -41,7 +41,9 @@ export const loginStyles = `
 @media (prefers-color-scheme: dark) {
   .auriga-login .brand img { filter: invert(1); }
 }
-body[data-ds-dark-theme] .auriga-login .brand img,
+body[data-ds-dark-theme] .auriga-login .brand img { filter: invert(1); }
+html[data-auriga-brand-scheme="dark"] .auriga-login .brand img { filter: invert(1); }
+html[data-auriga-brand-scheme="light"] .auriga-login .brand img { filter: none; }
 html[data-dsh-dream-skin-scheme="dark"] .auriga-login .brand img { filter: invert(1); }
 html[data-dsh-dream-skin-scheme="light"] .auriga-login .brand img { filter: none; }
 .auriga-login .card { width: min(360px, 100%); padding: 28px 28px 24px; border-radius: 14px; border: 1px solid var(--al-line); background: var(--al-surface); display: grid; gap: 4px; }

@@ -58,6 +58,7 @@ onMounted(load);
 
 <style scoped>
 .entry-status {
+  --auriga-mark-color: #fff;
   width: min(368px, calc(100% - 2rem));
   display: flex;
   flex-direction: column;
@@ -73,6 +74,7 @@ onMounted(load);
     0 24px 56px -26px rgba(0, 0, 0, 0.72);
 }
 [data-theme='light'] .entry-status {
+  --auriga-mark-color: #000;
   border-color: rgba(30, 58, 95, 0.12);
   background: rgba(255, 255, 255, 0.86);
   box-shadow:

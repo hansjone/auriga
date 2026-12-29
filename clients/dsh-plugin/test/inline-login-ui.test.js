@@ -191,6 +191,7 @@ async function fixture(http, options = {}) {
     throw new Error(name);
   });
   const slots = new Map();
+  const subscriptions = new Map();
   let remoteKey;
   let dictionaries;
   const ctx = {
@@ -201,7 +202,9 @@ async function fixture(http, options = {}) {
       bind: () => (k) => dictionaries[locale][k] ?? k,
       getLocale: () => ({ active: locale }),
     },
-    theme: { getTheme: () => ({ active: { colorScheme: 'dark' } }) },
+    theme: {
+      getTheme: () => ({ active: { colorScheme: options.scheme ?? 'dark' } }),
+    },
     slots: {
       inject: (_name, fn) => fn(),
       register: (options, component) => {
@@ -214,7 +217,10 @@ async function fixture(http, options = {}) {
         };
       },
     },
-    on: () => () => {},
+    on: (event, listener) => {
+      subscriptions.set(event, listener);
+      return () => subscriptions.delete(event);
+    },
     effect: (fn) => fn(),
     get: (name) => (name === 'aurigaConsentUI' ? api : undefined),
   };
@@ -279,6 +285,9 @@ async function fixture(http, options = {}) {
   };
   return {
     render,
+    document: dom.window.document,
+    changeScheme: (colorScheme) =>
+      subscriptions.get('theme/change')?.({ active: { colorScheme } }),
     requestCatalogSignIn() {
       const panel = catalogMount.querySelector('auriga-team-panel');
       assert.ok(panel && !panel.hidden);
@@ -2824,6 +2833,63 @@ test('sidebar brand nameplate renders Auriga DSH in one consistent style', async
     assert.deepEqual(brand.children, ['Auriga DSH']);
     assert.match(f.styleText(), /\.auriga-brand-name\{/);
     assert.doesNotMatch(f.styleText(), /\.auriga-brand-suffix\b/);
+  } finally {
+    f.close();
+  }
+});
+
+test('brand slots follow DSH theme changes, skin precedence and teardown', async () => {
+  const f = await fixture(undefined, { scheme: 'light' });
+  try {
+    const doc = f.document;
+    const root = doc.documentElement;
+    // jsdom ignores media queries. Apply the dark OS rule directly to model
+    // a browser whose preferred scheme is the opposite of the DSH setting.
+    const style = [...doc.querySelectorAll('style')].find((item) =>
+      item.textContent.includes('.auriga-brand-mark'),
+    );
+    style.textContent = style.textContent.replace(
+      /@media \(prefers-color-scheme: dark\) \{ (\.auriga-brand-mark \{[^}]+\}) \}/,
+      '$1',
+    );
+    const icons = createSettingsIcons((type, props) => ({ type, props }));
+    const marks = [f.renderHeroBrandMark(), icons.AurigaMark({ size: 24 })].map(
+      ({ props }) => {
+        const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', props.className);
+        doc.body.append(svg);
+        return svg;
+      },
+    );
+    const assertColor = (color) => {
+      for (const svg of marks) {
+        const css = doc.defaultView.getComputedStyle(svg);
+        assert.equal(css.getPropertyValue('--auriga-mark-color').trim(), color);
+      }
+    };
+    assert.equal(root.dataset.aurigaBrandScheme, 'light');
+    assertColor('#000');
+    f.changeScheme('dark');
+    assertColor('#fff');
+    root.dataset.dshDreamSkinScheme = 'light';
+    assertColor('#000');
+    f.changeScheme('light');
+    root.dataset.dshDreamSkinScheme = 'dark';
+    assertColor('#fff');
+    delete root.dataset.dshDreamSkinScheme;
+    assertColor('#000');
+    f.changeScheme('unknown');
+    assertColor('#fff');
+    f.changeScheme('light');
+    doc.body.setAttribute('data-ds-dark-theme', '');
+    assertColor('#000');
+    f.changeScheme('unknown');
+    assert.equal(root.dataset.aurigaBrandScheme, undefined);
+    assertColor('#fff');
+    f.changeScheme('dark');
+    f.disposePlugin();
+    f.changeScheme('light');
+    assert.equal(root.dataset.aurigaBrandScheme, undefined);
   } finally {
     f.close();
   }

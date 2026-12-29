@@ -149,12 +149,13 @@ function Initialize-DesktopShortcuts {
   Import-DesktopShortcutType
 }
 
-function Get-DesktopShortcutIcon([string]$Root) {
+function Get-DesktopShortcutIcon([string]$Root, [switch]$ForApps) {
   $helper = Resolve-DesktopWinHelper
   if ($helper) {
     try {
       # The helper emits only a basename, so non-ASCII install paths also work under CLM.
-      $name = & $helper 'shortcut-icon' $Root 2>$null
+      $surface = if ($ForApps) { 'apps' } else { 'shell' }
+      $name = & $helper 'shortcut-icon' $Root $surface 2>$null
       if ($LASTEXITCODE -eq 0 -and $name -match '^auriga(-icon-[0-9a-f]{64})?\.ico$') {
         $ico = Join-Path $Root "bin\$name"
         if ($name -eq 'auriga.ico' -and (Test-Path -LiteralPath $ico -PathType Leaf)) {
@@ -167,7 +168,11 @@ function Get-DesktopShortcutIcon([string]$Root) {
   if (-not (Test-DesktopConstrainedLanguage)) {
     try {
       Import-DesktopShortcutType
-      $ico = [Auriga.Windows.DesktopShortcut]::CacheIcon($Root)
+      $ico = if ($ForApps) {
+        [Auriga.Windows.DesktopShortcut]::CacheAppIcon($Root)
+      } else {
+        [Auriga.Windows.DesktopShortcut]::CacheIcon($Root)
+      }
       if ((Split-Path -Leaf $ico) -eq 'auriga.ico' -and (Test-Path -LiteralPath $ico -PathType Leaf)) {
         Write-Warning 'Could not cache the current shortcut icon. Using the existing icon path.'
       }

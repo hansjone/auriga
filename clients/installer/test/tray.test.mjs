@@ -735,6 +735,7 @@ test(
     const tray = compileTray(join(root, 'tray.exe'), icon);
     const wizard = join(root, 'setup.exe');
     compileStub(wizard, icon);
+    const helper = compileHelper(join(root, 'auriga-win-helper.exe'));
     // Inspect the actual x86 resources without launching either application
     // or changing Windows preferences, shell registrations or shortcuts.
     const probe = spawnSync(
@@ -779,6 +780,14 @@ test(
         $black = $pick.Invoke($null,@($root,$false))
         $white = $pick.Invoke($null,@($root,$true))
         if ($fallback -ne $black -or $white -eq $black) { throw 'theme cache location' }
+        $surfaceIcon = $setup.GetType('Setup').GetMethod('InstalledIcon',$flags)
+        $personalize = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'
+        $keys = @{shell='SystemUsesLightTheme'; apps='AppsUseLightTheme'}
+        foreach ($surface in $keys.Keys) {
+          $expected = if ([Microsoft.Win32.Registry]::GetValue($personalize,$keys[$surface],1) -eq 0) { $white } else { $black }
+          $actual = $surfaceIcon.Invoke($null,@($env:AURIGA_HELPER,$root,$surface))
+          if ($expected -ne $actual) { throw "wrong icon for $surface" }
+        }
         [Console]::WriteLine([IO.Path]::GetFileName($black))
         [Console]::WriteLine([IO.Path]::GetFileName($white))
       `,
@@ -788,6 +797,7 @@ test(
           ...process.env,
           AURIGA_TRAY: tray,
           AURIGA_WIZARD: wizard,
+          AURIGA_HELPER: helper,
           AURIGA_INVERSE: inverseIcon,
         },
         encoding: 'utf8',

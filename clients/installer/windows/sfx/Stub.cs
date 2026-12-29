@@ -1379,6 +1379,18 @@ static class Setup
             return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canonical)), 0, 8).Replace("-", "");
     }
 
+    static string InstalledIcon(string helper, string installDir, string surface)
+    {
+        if (!string.IsNullOrEmpty(helper) && File.Exists(FileSystemPath(helper)))
+        {
+            string name;
+            if (RunHelperCapture(helper, new[] { "shortcut-icon", installDir, surface }, out name) == 0 &&
+                SafeIconNameRegex.IsMatch(name.Trim()))
+                return Path.Combine(installDir, "bin", name.Trim());
+        }
+        return Path.Combine(installDir, "bin", "auriga.ico");
+    }
+
     static int RunHelperCapture(string helperExe, string[] helperArgs, out string stdout, int timeoutMs = 60000)
     {
         stdout = "";
@@ -1718,17 +1730,8 @@ static class Setup
                 installedHelper = Path.Combine(installDir, "versions", currentVersion, "auriga", "runtime", "auriga-win-helper.exe");
             string versionDir = Path.Combine(installDir, "versions", currentVersion);
             var manifest = ReadJsonObject(Path.Combine(versionDir, "manifest.json"));
-            string ico = Path.Combine(installDir, "bin", "auriga.ico");
-            if (!string.IsNullOrEmpty(installedHelper) && File.Exists(FileSystemPath(installedHelper)))
-            {
-                string iconName;
-                if (RunHelperCapture(installedHelper, new[] { "shortcut-icon", installDir }, out iconName) == 0)
-                {
-                    iconName = iconName.Trim();
-                    if (SafeIconNameRegex.IsMatch(iconName))
-                        ico = Path.Combine(installDir, "bin", iconName);
-                }
-            }
+            string ico = InstalledIcon(installedHelper, installDir, "shell");
+            string appIcon = InstalledIcon(installedHelper, installDir, "apps");
             string exeLauncher = Path.Combine(installDir, "bin", "AurigaDesktop.exe");
             string launcher = File.Exists(FileSystemPath(exeLauncher))
                 ? exeLauncher
@@ -1843,7 +1846,7 @@ static class Setup
                         unKey.SetValue("DisplayName", Brand, RegistryValueKind.String);
                         unKey.SetValue("DisplayVersion", GetStringField(manifest, "bundleVersion") ?? "", RegistryValueKind.String);
                         unKey.SetValue("Publisher", Publisher, RegistryValueKind.String);
-                        unKey.SetValue("DisplayIcon", ico, RegistryValueKind.String);
+                        unKey.SetValue("DisplayIcon", appIcon, RegistryValueKind.String);
                         unKey.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture), RegistryValueKind.String);
                         unKey.SetValue("InstallLocation", installDir, RegistryValueKind.String);
                         unKey.SetValue("UninstallString", uninstallCmd, RegistryValueKind.String);
