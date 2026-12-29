@@ -131,6 +131,7 @@ const messages = {
     network: '总部不可达',
     recovering: '总部不可达，联网后自动恢复',
     unauthorized: '未登录',
+    loginRequired: '请先登录云平台，或等待自动重连后再测试。',
     unconfiguredNetwork: '未配置消息网络',
     joining: '正在连接',
     model: '模型',
@@ -397,6 +398,8 @@ const messages = {
     network: 'Platform unreachable',
     recovering: 'Platform unreachable; reconnects automatically',
     unauthorized: 'Signed out',
+    loginRequired:
+      'Sign in to the platform or wait for reconnection, then test again.',
     unconfiguredNetwork: 'Message network not configured',
     joining: 'Connecting',
     model: 'Models',

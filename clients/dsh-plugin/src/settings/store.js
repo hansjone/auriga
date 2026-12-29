@@ -67,11 +67,13 @@ export async function probe(origin, connection = {}) {
       : { reachable: false, reason: 'invalidPlatform' };
   } catch (error) {
     const value = /** @type {any} */ (error);
+    if (Number.isInteger(value?.status))
+      return { reachable: false, reason: 'http', status: value.status };
+    if (value?.code === 'common.unauthenticated')
+      return { reachable: false, reason: 'loginRequired' };
     return {
       reachable: false,
-      ...(Number.isInteger(value?.status)
-        ? { reason: 'http', status: value.status }
-        : { reason: value?.name === 'TimeoutError' ? 'timeout' : 'network' }),
+      reason: value?.name === 'TimeoutError' ? 'timeout' : 'network',
     };
   }
 }

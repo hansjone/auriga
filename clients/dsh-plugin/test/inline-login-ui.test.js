@@ -1683,6 +1683,85 @@ test('business denial and wrong credentials show retry feedback separately from 
   }
 });
 
+test('offline cold start leaves platform recovery in charge until the next status', async () => {
+  for (const next of ['authenticated', 'signed_out', 'manual']) {
+    let status = {
+      configured: true,
+      brokerAvailable: true,
+      loggedIn: false,
+      platform: 'unreachable',
+      reason: 'offline',
+      csrf: 'csrf',
+    };
+    const calls = [];
+    let reads = 0;
+    const f = await fixture(async (url, init = {}) => {
+      if (String(url).includes('/auriga/uac/status'))
+        return { ok: true, json: async () => ({ available: false }) };
+      if (init.body) calls.push(JSON.parse(init.body).action);
+      else reads++;
+      return { ok: true, json: async () => status };
+    });
+    try {
+      const first = await f.renderLogin();
+      assert.deepEqual(calls, [], 'startup must not open a second sign-in');
+      assert.equal(first, null);
+      const before = reads;
+      f.pollStatus();
+      assert.equal(await f.renderLogin(), null);
+      assert.ok(reads > before, 'the offline platform still polls status');
+      assert.deepEqual(calls, []);
+      if (next === 'manual') {
+        // A manual request can originate from an older signed-out card.
+        f.manual(signedOut);
+      } else {
+        status = {
+          ...status,
+          loggedIn: next === 'authenticated',
+          platform: next,
+          reason: undefined,
+        };
+        f.pollStatus();
+      }
+      const tree = await f.renderLogin();
+      if (next === 'authenticated') {
+        assert.equal(tree, null);
+        assert.deepEqual(calls, []);
+      } else {
+        assert.equal(tree?.type.name, 'Modal', next);
+        assert.deepEqual(calls, ['inline_login']);
+      }
+    } finally {
+      f.close();
+    }
+  }
+});
+
+test('offline cold start also checks the fresh status after the login lock', async (t) => {
+  const calls = [];
+  let reads = 0;
+  const f = await fixture(async (url, init = {}) => {
+    if (String(url).includes('/auriga/uac/status'))
+      return { ok: true, json: async () => ({ available: false }) };
+    if (init.body) calls.push(JSON.parse(init.body).action);
+    else reads++;
+    const status =
+      reads === 1
+        ? signedOut
+        : { ...signedOut, platform: 'unreachable', reason: 'offline' };
+    return { ok: true, json: async () => status };
+  });
+  t.after(f.close);
+  const tree = await f.renderLogin();
+  assert.ok(reads > 1);
+  assert.deepEqual(
+    calls,
+    [],
+    'a fresh offline status supersedes the initial sign-out',
+  );
+  assert.equal(tree, null);
+});
+
 test('global native modal starts inline login, skips for the session, reopens and closes on success', async () => {
   let status = {
     configured: true,

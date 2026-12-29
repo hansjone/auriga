@@ -145,6 +145,33 @@ test('settings accepts HTTPS and explicit local HTTP origins only', () => {
     assert.throws(() => normalizeOrigin(value));
 });
 
+test('connection probe separates missing authentication from transport and HTTP errors', async () => {
+  const origin = 'https://test.invalid';
+  for (const [failure, expected] of [
+    [{ code: 'common.unauthenticated' }, { reason: 'loginRequired' }],
+    [
+      { code: 'common.unauthenticated', status: 401 },
+      { reason: 'http', status: 401 },
+    ],
+    [{ code: 'common.unavailable' }, { reason: 'network' }],
+    [{ code: 'ECONNRESET' }, { reason: 'network' }],
+    [{ name: 'TimeoutError' }, { reason: 'timeout' }],
+  ]) {
+    const fail = () => {
+      throw Object.assign(new Error('private detail'), failure);
+    };
+    for (const connection of [
+      { origin, probeProvider: fail },
+      { origin, broker: { call: fail } },
+    ]) {
+      assert.deepEqual(await probe(origin, connection), {
+        reachable: false,
+        ...expected,
+      });
+    }
+  }
+});
+
 test('connection probe uses only the fixed current-shell operation and classifies failures', async () => {
   const origin = 'https://example.com';
   let calls = 0;

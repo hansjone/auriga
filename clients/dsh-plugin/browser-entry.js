@@ -17866,6 +17866,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const [request, setRequest] = React.useState(0);
           const [loginTab, setLoginTab] = React.useState('uac');
           const attempted = React.useRef(false);
+          const openedManually = React.useRef(false);
           const loginAction = React.useRef('inline_login');
           const manual = React.useRef(false);
           const manualPlatform = React.useRef(false);
@@ -17894,6 +17895,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           else if (uacSignedIn) uacAuthenticated.current = true;
           const platformAvailable =
             !!shell?.configured && !!shell?.brokerAvailable;
+          const offlineStartup =
+            !hasLocalUac &&
+            platformAvailable &&
+            !shell.loggedIn &&
+            shell.platform === 'unreachable' &&
+            shell.reason === 'offline';
           const show = (action) => {
             loginAction.current = 'inline_login';
             manual.current = true;
@@ -17995,6 +18002,19 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             // when shell is still undefined and would freeze status polling.
             if (shell === undefined) return;
             // Retry startup readiness slowly until the IPC broker appears (when no local UAC).
+            // An offline desktop may still be revalidating its saved login.
+            // Poll until the broker has a decision, including a status change
+            // while this window was waiting to own the login dialog.
+            if (
+              offlineStartup &&
+              !attempted.current &&
+              !manual.current &&
+              (!open || !openedManually.current)
+            ) {
+              setSettled(false);
+              setOpen(false);
+              return;
+            }
             setSettled(
               hasLocalUac ||
                 (!!shell && (!shell.configured || !!shell.brokerAvailable)),
@@ -18048,6 +18068,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               /* Storage is optional; attempted still guards this mount. */
             }
             if (manual.current || (!attempted.current && !skipped)) {
+              if (!open || manual.current)
+                openedManually.current = manual.current;
               const wasManualPlatform = manualPlatform.current;
               manual.current = false;
               attempted.current = false;
@@ -18067,6 +18089,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             hasLocalUac,
             uacSignedIn,
             platformAvailable,
+            offlineStartup,
           ]);
           React.useEffect(() => {
             if (!open || loginTab !== 'platform' || !platformAvailable) return;
@@ -18110,6 +18133,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               !open ||
               loginTab !== 'platform' ||
               !ownsLogin ||
+              (offlineStartup && !openedManually.current) ||
               attempted.current ||
               !shell?.csrf ||
               !shell.configured ||
@@ -18127,7 +18151,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             })
               .catch(() => {})
               .finally(reloadShell);
-          }, [open, loginTab, ownsLogin, shell, uacSignedIn]);
+          }, [open, loginTab, ownsLogin, shell, uacSignedIn, offlineStartup]);
           if (!open) return null;
           const activeTab =
             hasLocalUac && (loginTab === 'uac' || !platformAvailable)
