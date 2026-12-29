@@ -1041,6 +1041,84 @@ it('设备按真实上报版本分布并保留未上报数，排除吊销设备'
   expect(wrapper.find('[data-test="devices"]').text()).not.toContain('9.0.0');
   wrapper.unmount();
 });
+it.each([
+  [
+    'zh-CN',
+    '未吊销终端 2 台',
+    '消息网络',
+    '版本上报时间',
+    '离线',
+    '仍可能在运行',
+  ],
+  [
+    'en',
+    'Unrevoked devices (2)',
+    'Messaging network',
+    'Version reported',
+    'Offline',
+    'may be running',
+  ],
+] as const)(
+  '区分未吊销终端、消息网络和版本上报时间 %s',
+  async (locale, count, connection, time, offline, hint) => {
+    api.get.mockImplementation(async (path) =>
+      path.startsWith('/api/iam')
+        ? {
+            items: [
+              {
+                id: 'local',
+                name: 'Desk A',
+                status: 'active',
+                online: 'offline',
+                platform: 'win32/x64',
+                desktopReport: {
+                  clientVersion: '1.0.0',
+                  channel: 'stable',
+                  reportedAt: '2026-12-10T10:00:00Z',
+                },
+                lastSeenAt: '2026-12-11T10:00:00Z',
+              },
+              {
+                id: 'unknown',
+                name: 'Desk B',
+                status: 'active',
+                online: 'unknown',
+                clientVersion: '0.1.9',
+                lastSeenAt: '2026-12-12T10:00:00Z',
+              },
+              {
+                id: 'revoked',
+                name: 'Desk C',
+                status: 'revoked',
+                online: 'offline',
+              },
+            ],
+          }
+        : ledger,
+    );
+    const wrapper = view(locale);
+    await flushPromises();
+    const devices = wrapper.get('[data-test=devices]');
+    expect(devices.get('.count-badge').text()).toBe(count);
+    expect(devices.text()).toContain(hint);
+    const headers = devices.findAll('th').map((th) => th.text());
+    expect(headers).toContain(connection);
+    expect(headers).toContain(time);
+    const rows = devices.findAll('[data-test=device-detail-row]');
+    expect(rows).toHaveLength(2);
+    const local = rows.find((row) => row.text().includes('Desk A'))!;
+    expect(local.text()).toContain(offline);
+    expect(local.text()).toContain('1.0.0');
+    expect(local.get('time').attributes('datetime')).toBe(
+      '2026-12-10T10:00:00Z',
+    );
+    const old = rows.find((row) => row.text().includes('Desk B'))!;
+    expect(old.find('time').exists()).toBe(false);
+    expect(old.findAll('td').at(-1)?.text()).toBe('—');
+    expect(devices.text()).not.toContain('Desk C');
+    wrapper.unmount();
+  },
+);
 it('没有设备查看权限时不访问设备接口且明确说明', async () => {
   api.membership.mockResolvedValue({
     permissions: ['resource.versions.publish'],

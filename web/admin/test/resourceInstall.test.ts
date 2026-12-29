@@ -268,6 +268,26 @@ it('opens all statuses from an empty queue without losing the selected package o
   expect(write).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['zh-CN', '本页暂无安装申请', '查看全部状态', '下一页'],
+  ['en', 'No installation requests on this page', 'View all statuses', 'Next'],
+] as const)(
+  'keeps the active status when an empty first page has a continuation (%s)',
+  async (locale, hint, showAll, next) => {
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({ items: [], nextCursor: 'more', total: 21 })
+      .mockResolvedValue({ items: [request], total: 21 });
+    await open(false, locale);
+    expect(view.text()).toContain(hint);
+    expect(button(showAll)).toBeUndefined();
+    await view.get('[aria-label="' + next + '"]').trigger('click');
+    await flushPromises();
+    expect(get.mock.calls.at(-1)?.[0]).toContain('cursor=more');
+    expect(get.mock.calls.at(-1)?.[0]).toContain('status=pending');
+    expect(view.text()).toContain('Alice');
+  },
+);
 it('keeps an empty next page distinct from an empty queue', async () => {
   vi.spyOn(apiClient, 'get')
     .mockResolvedValueOnce({ items: [request], nextCursor: 'more', total: 21 })
@@ -275,6 +295,7 @@ it('keeps an empty next page distinct from an empty queue', async () => {
   await open();
   await view.get('[aria-label="下一页"]').trigger('click');
   await flushPromises();
+  expect(view.text()).toContain('本页暂无安装申请');
   expect(button('查看全部状态')).toBeUndefined();
   expect(
     view.get('[aria-label="上一页"]').attributes('disabled'),

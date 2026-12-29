@@ -53,7 +53,6 @@ mergeLocaleMessage('zh-CN', {
   clearDeviceFilters: '清除筛选',
   reportedVersion: '上报版本',
   registeredVersion: '登记版本',
-  reportTime: '最近上报',
   deviceScope:
     '仅对比已知平台和渠道的上报版本，不代表已命中灰度。目标版本失败指最近尝试该版本失败或回退，且上报版本仍不同。上报不含尝试时的渠道和发行序号。',
   versionMatches: '版本一致',
@@ -88,7 +87,6 @@ mergeLocaleMessage('en', {
   clearDeviceFilters: 'Clear filters',
   reportedVersion: 'Reported version',
   registeredVersion: 'Registered version',
-  reportTime: 'Last report',
   deviceScope:
     'Versions are compared for known platforms and channels, regardless of rollout eligibility. Target failures are failed or rolled-back last attempts at that version with a different reported version. Attempt channel and release sequence are unavailable.',
   versionMatches: 'Version matches',
@@ -1237,12 +1235,12 @@ onMounted(async () => {
                     <th>{{ t('desktopDeviceColumnMember') }}</th>
                     <th>{{ t('desktopDeviceColumnName') }}</th>
                     <th>{{ t('desktopDeviceColumnPlatform') }}</th>
-                    <th>{{ t('devicesOnline') }}</th>
+                    <th>{{ t('desktopDeviceColumnConnection') }}</th>
                     <th>{{ t('reportedVersion') }}</th>
                     <th>{{ t('channelTarget') }}</th>
                     <th>{{ t('desktopDeviceColumnChannel') }}</th>
                     <th>{{ t('desktopDeviceColumnState') }}</th>
-                    <th>{{ t('reportTime') }}</th>
+                    <th>{{ t('desktopDeviceColumnReportedAt') }}</th>
                   </tr>
                 </thead>
                 <tbody>
