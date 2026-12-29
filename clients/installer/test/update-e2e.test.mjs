@@ -383,6 +383,12 @@ test('后台预备 versions/<id>、多次发版单槽位覆盖清理、重启瞬
       rollback({ root, smoke: () => {} });
       assert.equal(readState(root).current, v1.id);
       assert.equal(readState(root).previous, v3.id);
+      const damaged = join(
+        dir,
+        'upstream/app/node_modules/@deepseek-ai/dsh/index.js',
+      );
+      const original = readFileSync(damaged, 'utf8');
+      writeFileSync(damaged, 'old version');
 
       // Re-offer the same payload after the local rollback. Keep both registered
       // directories untouched while the client is still serving the older version.
@@ -394,10 +400,29 @@ test('后台预备 versions/<id>、多次发版单槽位覆盖清理、重启瞬
       assert.equal(readFileSync(log, 'utf8'), 'prior release');
       assert.equal(queued.prepared, false);
       assert.equal(
+        existsSync(join(root, 'desktop-pending', 'unpacked')),
+        false,
+      );
+      assert.equal(
         existsSync(join(root, 'desktop-pending', 'prepared.json')),
         false,
       );
       assert.equal(readState(root).current, v1.id);
+
+      await assert.rejects(
+        applyPending(root, {
+          publicKey: keys.publicKey,
+          request,
+          smoke() {
+            throw new Error('failed restart');
+          },
+        }),
+        /failed restart/,
+      );
+      assert.equal(readState(root).current, v1.id);
+      assert.equal(readState(root).previous, v3.id);
+      assert.equal(readFileSync(damaged, 'utf8'), 'old version');
+      assert.equal(existsSync(join(root, 'desktop-pending')), true);
 
       const steps = [];
       assert.equal(
@@ -413,6 +438,7 @@ test('后台预备 versions/<id>、多次发版单槽位覆盖清理、重启瞬
       assert.equal(readState(root).current, v3.id);
       assert.equal(readState(root).previous, v1.id);
       assert.equal(existsSync(log), false);
+      assert.equal(readFileSync(damaged, 'utf8'), original);
       const saved = dir + '.runtime-logs';
       assert.deepEqual(
         readdirSync(saved).map((file) =>

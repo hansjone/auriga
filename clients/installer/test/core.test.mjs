@@ -723,7 +723,13 @@ test('Windows runtime log is retained outside the verified version on rollback',
 test('Windows runtime log no longer forces replacement of an identical installed version', (t) => {
   const f = fixture(t);
   const a = installedWithLog(f);
-  const result = put(f, { name: 'a', isolated: true });
+  const steps = [];
+  const result = put(
+    f,
+    { name: 'a', isolated: true },
+    { progress: (step) => steps.push(step) },
+  );
+  assert.ok(!steps.includes('copy'));
   assert.equal(result.id, a.id);
   assert.equal(verifyPackage(a.dir).id, a.id);
   assert.equal(existsSync(a.log), false);
@@ -762,6 +768,131 @@ test('Windows runtime log survives a reinstall when the installed manifest is un
     ['runtime log A'],
   );
 });
+
+test('Windows runtime log requires a replacement for damaged target metadata', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const path = join(a.dir, 'manifest.json');
+  const manifest = JSON.parse(text(path));
+  delete manifest.target;
+  writeFileSync(path, JSON.stringify(manifest));
+  const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+  assert.throws(() => rollback({ root: f.root, smoke: noSmoke }));
+  assert.equal(readState(f.root).current, b.id);
+  assert.equal(text(a.log), 'runtime log A');
+  assert.equal(existsSync(a.archive), false);
+  // A failed repair already moved the log. The otherwise valid files must
+  // not make the next rollback or retry accept the same broken metadata.
+  assert.throws(
+    () =>
+      put(
+        f,
+        { name: 'a', isolated: true },
+        {
+          smoke() {
+            throw new Error('retry repair');
+          },
+        },
+      ),
+    /retry repair/,
+  );
+  assert.equal(text(path), JSON.stringify(manifest));
+  assert.equal(existsSync(a.log), false);
+  assert.throws(() => rollback({ root: f.root, smoke: noSmoke }));
+  assert.equal(readState(f.root).current, b.id);
+  const steps = [];
+  assert.equal(
+    put(f, { name: 'a', isolated: true }, { progress: (s) => steps.push(s) })
+      .id,
+    a.id,
+  );
+  assert.ok(steps.includes('copy'));
+  assert.equal(verifyPackage(a.dir).target, 'win-x64');
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+});
+
+for (const stop of [
+  'cancel',
+  'smoke',
+  'after-repair-backup',
+  'after-apply',
+  'after-launchers',
+  'after-current-txt',
+]) {
+  test(
+    'Windows runtime log and registered directory survive interrupted repair at ' +
+      stop,
+    (t) => {
+      const f = fixture(t);
+      const a = installedWithLog(f);
+      const state = readState(f.root);
+      const damaged = join(
+        a.dir,
+        'upstream/app/node_modules/@deepseek-ai/dsh/index.js',
+      );
+      const original = text(damaged);
+      writeFileSync(damaged, 'damaged');
+      const staged = () =>
+        readdirSync(join(f.root, 'versions')).filter(
+          (n) => n.includes('.repair-') || n.endsWith('.partial'),
+        );
+      let cancel = false,
+        entered = false;
+      const crash = stop !== 'cancel' && stop !== 'smoke';
+      assert.throws(
+        () =>
+          put(
+            f,
+            { name: 'a', isolated: true },
+            {
+              progress(s) {
+                if (s === 'copy' && stop === 'cancel') cancel = true;
+              },
+              cancelled: () => cancel,
+              smoke() {
+                entered = true;
+                if (stop === 'smoke') throw new Error('smoke failed');
+              },
+              fault(stage) {
+                if (stage === stop) throw new CrashError(stage);
+              },
+            },
+          ),
+        crash
+          ? CrashError
+          : stop === 'cancel'
+            ? /installation cancelled/
+            : /smoke failed/,
+      );
+      if (crash) {
+        assert.equal(recover(f.root), true);
+        assert.equal(recover(f.root), false);
+      }
+      assert.equal(
+        entered,
+        stop !== 'cancel' && stop !== 'after-repair-backup',
+      );
+      assert.deepEqual(readState(f.root), state);
+      assert.equal(text(join(f.root, 'current.txt')).trim(), a.id);
+      assert.equal(
+        text(damaged),
+        stop === 'after-current-txt' ? original : 'damaged',
+      );
+      assert.deepEqual(
+        readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+        ['runtime log A'],
+      );
+      assert.deepEqual(staged(), []);
+      assert.equal(put(f, { name: 'a', isolated: true }).id, a.id);
+      assert.equal(verifyPackage(a.dir).id, a.id);
+      assert.equal(text(damaged), original);
+      assert.deepEqual(staged(), []);
+    },
+  );
+}
 
 test('Windows runtime log stays in place when rollback cannot read the old manifest', (t) => {
   const f = fixture(t);
