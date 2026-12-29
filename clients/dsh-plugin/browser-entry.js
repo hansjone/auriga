@@ -19814,7 +19814,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
         }
         function Main({ renderSlot } = {}) {
-          const desktop = useDesktopUpdate();
+          const updateStatus = useDesktopUpdate();
+          const desktop = updateStatus?.accessDenied ? null : updateStatus;
           const host = useHostState();
           const [phase, retry] = useBootstrap(true);
           const [authRequired, setAuthRequired] = React.useState(false);

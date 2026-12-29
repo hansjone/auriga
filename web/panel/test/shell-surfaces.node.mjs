@@ -49,6 +49,53 @@ test('the local sign-in launch fragment selects the existing Auriga home', async
   }
 });
 
+test('denied desktop polls cannot identify a native workspace before bootstrap', async () => {
+  for (const status of [401, 403]) {
+    let allowed = false,
+      reads = 0,
+      inventory = 0;
+    const host = surfaceHost(
+      async (url) => {
+        if (
+          new URL(url).pathname.endsWith(
+            '/auriga/resources/catalog/local-inventory',
+          )
+        )
+          inventory++;
+        return response(503);
+      },
+      {
+        settingsFetch: async (url) => {
+          if (!new URL(url).pathname.endsWith('/auriga/settings/desktop'))
+            return response(404);
+          reads++;
+          return allowed
+            ? response(200, { desktop: { enabled: true } })
+            : response(status);
+        },
+      },
+    );
+    let main;
+    try {
+      main = host.mount('main');
+      await flush();
+      await flush();
+      assert.equal(reads, 1);
+      assert.equal(inventory, 0);
+      allowed = true;
+      host.expire(15000);
+      await flush();
+      await flush();
+      assert.equal(reads, 2);
+      assert.equal(inventory, 1);
+    } finally {
+      if (main?.alive) main.close();
+      host.dispose();
+      host.close();
+    }
+  }
+});
+
 test('the native sidebar and panel share desktop update polling until both unmount', async () => {
   let desktop = null;
   let reads = 0;
