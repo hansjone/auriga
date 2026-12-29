@@ -838,6 +838,10 @@ export async function build(args, expectedTools) {
       resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
       join(payload, 'auriga', 'launcher', 'auriga.ico'),
     );
+    cpSync(
+      resolve(installerDir, '../../assets/brand/auriga-dsh-white.ico'),
+      join(payload, 'auriga', 'launcher', 'auriga-white.ico'),
+    );
     // Stable native .exe shortcut target placed in bin\AurigaDesktop.exe on install/upgrade.
     compileLauncher(
       join(payload, 'auriga', 'launcher', 'AurigaDesktop.exe'),
@@ -888,10 +892,13 @@ export async function build(args, expectedTools) {
       join(installerDir, 'linux/strict-proxy/guard.py'),
       join(payload, 'auriga/runtime/strict-linux-guard.py'),
     );
-    const png = resolve(installerDir, '../../assets/brand/auriga-dsh.png');
-    if (existsSync(png)) {
-      cpSync(png, join(payload, 'auriga', 'launcher', 'auriga.png'));
-      cpSync(png, join(payload, 'auriga', 'tray', 'auriga.png'));
+    for (const suffix of ['', '-white']) {
+      const png = resolve(
+        installerDir,
+        `../../assets/brand/auriga-dsh${suffix}.png`,
+      );
+      for (const dest of ['launcher', 'tray'])
+        cpSync(png, join(payload, 'auriga', dest, `auriga${suffix}.png`));
     }
     cpSync(
       join(installerDir, 'linux', 'install.sh'),

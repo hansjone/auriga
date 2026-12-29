@@ -38,9 +38,12 @@ describe('native logout delivery', () => {
       }
     }
     expect(links.filter((link) => link.startsWith('/brand/'))).toEqual([
-      '/brand/favicon.svg',
-      '/brand/favicon-32.png',
-      '/brand/apple-touch-icon.png',
+      '/brand/favicon-32.png?v=e21',
+      '/brand/favicon-32-white.png?v=e21',
+      '/brand/favicon.svg?v=e21',
+      '/brand/favicon-white.svg?v=e21',
+      '/brand/apple-touch-icon.png?v=e21',
+      '/brand/apple-touch-icon-white.png?v=e21',
     ]);
     for (const link of links) {
       if (link.startsWith('/brand/')) {

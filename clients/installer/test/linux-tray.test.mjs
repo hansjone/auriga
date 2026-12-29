@@ -19,10 +19,128 @@ import { tmpdir, userInfo } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { setAutostartEnabled } from '../linux/tray/auriga-desktop-tray.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const trayJs = join(here, '../linux/tray/auriga-desktop-tray.mjs');
 const traySh = join(here, '../linux/tray/auriga-desktop-tray');
+
+test(
+  'E2.1 follows GTK changes and desktop registration uses a matching transparent icon',
+  { skip: process.platform !== 'linux' },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'auriga icon '));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    for (const suffix of ['', '-white']) {
+      copyFileSync(
+        join(here, `../../../assets/brand/auriga-dsh${suffix}.png`),
+        join(dir, `auriga${suffix}.png`),
+      );
+    }
+    const testIcon = spawnSync(
+      'python3',
+      [
+        '-I',
+        '-B',
+        '-c',
+        `
+import runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+
+m = runpy.run_path(sys.argv[1])
+black = str(Path(sys.argv[2]) / 'auriga.png')
+white = str(Path(sys.argv[2]) / 'auriga-white.png')
+callbacks, shown = {}, []
+class Theme:
+    shade = 1.0
+    def connect(self, event, fn):
+        callbacks[event] = fn
+    def get_style_context(self):
+        return self
+    def lookup_color(self, name):
+        return True, SimpleNamespace(red=self.shade, green=self.shade, blue=self.shade)
+
+theme = Theme()
+gtk = SimpleNamespace(Label=lambda:theme, Settings=SimpleNamespace(get_default=lambda:theme))
+refresh = m['bind_gtk_icon'](gtk, black, shown.append)
+theme.shade = 0.1
+callbacks['notify::gtk-theme-name']()
+refresh(black)
+theme.shade = 1.0
+callbacks['notify::gtk-application-prefer-dark-theme']()
+assert shown == [black, white, white, black]
+assert m['themed_icon']('custom.png', True) == 'custom.png'
+`,
+        join(here, '../linux/tray/auriga-tray-indicator.py'),
+        dir,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(testIcon.status, 0, testIcon.stderr);
+    const entryIcon = (theme) => {
+      const res = spawnSync(
+        'bash',
+        [
+          '-c',
+          'source "$1" && desktop_icon "$2"',
+          'auriga',
+          join(here, '../linux/launcher/shell-integration.sh'),
+          dir,
+        ],
+        { env: { ...process.env, GTK_THEME: theme }, encoding: 'utf8' },
+      );
+      assert.equal(res.status, 0, res.stderr);
+      return res.stdout.trim();
+    };
+    assert.equal(entryIcon('Adwaita:dark'), join(dir, 'auriga-white.png'));
+    assert.equal(entryIcon('Adwaita'), join(dir, 'auriga.png'));
+    rmSync(join(dir, 'auriga-white.png'));
+    assert.equal(entryIcon('Adwaita:dark'), join(dir, 'auriga.png'));
+  },
+);
+
+test(
+  'E2.1 tray recreates autostart entries with the installer theme and fallback',
+  { skip: process.platform !== 'linux' },
+  (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'Auriga icon test '));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const bin = join(root, 'bin');
+    const config = join(root, 'config');
+    const id = createHash('sha256').update(root).digest('hex').slice(0, 16);
+    const entry = join(config, 'autostart', `auriga-desktop-${id}.desktop`);
+    mkdirSync(bin);
+    for (const suffix of ['', '-white']) {
+      copyFileSync(
+        join(here, `../../../assets/brand/auriga-dsh${suffix}.png`),
+        join(bin, `auriga${suffix}.png`),
+      );
+    }
+    const env = process.env;
+    try {
+      process.env = { ...env, XDG_CONFIG_HOME: config };
+      for (const [theme, icon] of [
+        ['Adwaita:dark', 'auriga-white.png'],
+        ['Adwaita', 'auriga.png'],
+        ['Adwaita:dark', 'auriga-white.png'],
+        ['Adwaita:dark', 'auriga.png'],
+      ]) {
+        process.env.GTK_THEME = theme;
+        if (theme.endsWith(':dark') && icon === 'auriga.png')
+          rmSync(join(bin, 'auriga-white.png'));
+        assert.equal(setAutostartEnabled(root, true), true);
+        const lines = readFileSync(entry, 'utf8').split('\n');
+        assert.ok(lines.includes(`Icon=${join(bin, icon)}`));
+        assert.ok(lines.includes(`Exec="${join(bin, 'auriga-desktop')}"`));
+        assert.equal(setAutostartEnabled(root, false), false);
+        assert.equal(existsSync(entry), false);
+      }
+    } finally {
+      process.env = env;
+    }
+  },
+);
 
 test('linux tray supervisor sources exist and pin the desktop port', () => {
   const source = readFileSync(trayJs, 'utf8');

@@ -52,6 +52,7 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
 
 <style scoped>
 .landing {
+  --auriga-mark-color: #fff;
   position: relative;
   isolation: isolate;
   width: 100%;

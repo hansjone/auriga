@@ -63,15 +63,52 @@ namespace Auriga.Windows
             return "\u5378\u8f7d " + name;
         }
 
+        // Start and the notification area follow the Windows shell theme,
+        // which can be different from the user's app theme.
+        public static bool DarkShell()
+        {
+            return DarkTheme("SystemUsesLightTheme");
+        }
+
+        // The installed-apps list belongs to Settings, not Explorer.
+        public static bool DarkApps()
+        {
+            return DarkTheme("AppsUseLightTheme");
+        }
+
+        static bool DarkTheme(string setting)
+        {
+            try
+            {
+                return object.Equals(Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    setting, 1), 0);
+            }
+            catch (System.Security.SecurityException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (IOException) { return false; }
+        }
+
         // Explorer caches icons by location. Keep one persistent icon per distinct
         // image, including across rollbacks and pruning of version directories.
         public static string CacheIcon(string root)
+        {
+            return CacheIconForTheme(root, DarkShell());
+        }
+
+        public static string CacheAppIcon(string root)
+        {
+            return CacheIconForTheme(root, DarkApps());
+        }
+
+        internal static string CacheIconForTheme(string root, bool darkBackground)
         {
             string source = Path.Combine(root, "bin", "auriga.ico");
             if (!File.Exists(source)) return source;
             try
             {
-                byte[] image = File.ReadAllBytes(source);
+                string white = Path.Combine(root, "bin", "auriga-white.ico");
+                byte[] image = File.ReadAllBytes(darkBackground && File.Exists(white) ? white : source);
                 using (var sha = SHA256.Create())
                 {
                     string hash = BitConverter.ToString(sha.ComputeHash(image)).Replace("-", "").ToLowerInvariant();

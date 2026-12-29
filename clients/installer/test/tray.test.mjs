@@ -680,6 +680,142 @@ writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify(process.argv.slice(
   },
 );
 
+const inverseIcon = resolve(here, '../../../assets/brand/auriga-dsh-white.ico');
+
+test('black and white desktop icons use identical transparent E2.1 silhouettes', () => {
+  const black = readFileSync(icon);
+  const white = readFileSync(inverseIcon);
+  assert.equal(white.readUInt16LE(4), 10);
+  for (let i = 0; i < 10; i++) {
+    const entry = 6 + i * 16;
+    const dim = black[entry] || 256;
+    const pixels = [black, white].map((file, index) => {
+      assert.equal(file[entry], black[entry]);
+      const offset = file.readUInt32LE(entry + 12);
+      const length = file.readUInt32LE(entry + 8);
+      if (dim === 256) {
+        const name = index ? 'auriga-dsh-white.png' : 'auriga-dsh.png';
+        assert.deepEqual(
+          file.subarray(offset, offset + length),
+          readFileSync(join(here, '../../../assets/brand', name)),
+        );
+        return;
+      }
+      assert.equal(file.readUInt32LE(offset), 40);
+      const alpha = [];
+      for (let p = offset + 40; p < offset + 40 + dim * dim * 4; p += 4) {
+        alpha.push(file[p + 3]);
+        if (file[p + 3] === 255) {
+          for (let channel = 0; channel < 3; channel++)
+            assert.equal(file[p + channel], index * 255);
+        }
+      }
+      assert.ok(alpha.includes(255) && alpha.includes(0));
+      assert.equal(alpha[0], 0);
+      assert.equal(alpha.at(-1), 0);
+      return alpha;
+    });
+    // Edge rounds premultiplied antialiased edges by at most one alpha unit
+    // between the black and white masters. The PNG frame is checked above.
+    if (dim < 256)
+      assert.ok(
+        pixels[0].every((alpha, k) => Math.abs(alpha - pixels[1][k]) <= 1),
+      );
+  }
+});
+
+test(
+  'compiled wizard, notification area and shortcut cache select the white mark on dark backgrounds',
+  { skip: !windows },
+  (t) => {
+    const root = tempBase(t);
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    copyFileSync(icon, join(bin, 'auriga.ico'));
+    const tray = compileTray(join(root, 'tray.exe'), icon);
+    const wizard = join(root, 'setup.exe');
+    compileStub(wizard, icon);
+    const helper = compileHelper(join(root, 'auriga-win-helper.exe'));
+    // Inspect the actual x86 resources without launching either application
+    // or changing Windows preferences, shell registrations or shortcuts.
+    const probe = spawnSync(
+      join(
+        process.env.SystemRoot,
+        'SysWOW64/WindowsPowerShell/v1.0/powershell.exe',
+      ),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -AssemblyName System.Windows.Forms
+        function Test-WhiteImage($image) {
+          if ($image.GetPixel(0,0).A -ne 0) { throw 'opaque background' }
+          $ink = 0
+          for ($y=0; $y -lt $image.Height; $y++) {
+            for ($x=0; $x -lt $image.Width; $x++) {
+              $c = $image.GetPixel($x,$y)
+              if ($c.A -eq 255) {
+                if ($c.R -ne 255 -or $c.G -ne 255 -or $c.B -ne 255) { throw 'wrong ink' }
+                $ink++
+              }
+            }
+          }
+          if (!$ink) { throw 'empty mark' }
+          $image.Dispose()
+        }
+        $tray = [Reflection.Assembly]::LoadFile($env:AURIGA_TRAY)
+        $setup = [Reflection.Assembly]::LoadFile($env:AURIGA_WIZARD)
+        $ic = $tray.GetType('Desktop').GetMethod('TrayIcon').Invoke($null,@($true))
+        Test-WhiteImage $ic.ToBitmap()
+        $ic.Dispose()
+        Test-WhiteImage ($setup.GetType('Setup').GetMethod('LoadEmbeddedBitmap').Invoke($null,@(128,$true)))
+        $flags = [Reflection.BindingFlags]::NonPublic -bor [Reflection.BindingFlags]::Static
+        $pick = $tray.GetType('Auriga.Windows.DesktopShortcut').GetMethod('CacheIconForTheme',$flags)
+        $root = [IO.Path]::GetDirectoryName($env:AURIGA_TRAY)
+        $fallback = $pick.Invoke($null,@($root,$true))
+        [IO.File]::Copy($env:AURIGA_INVERSE, [IO.Path]::Combine($root, 'bin/auriga-white.ico'))
+        $black = $pick.Invoke($null,@($root,$false))
+        $white = $pick.Invoke($null,@($root,$true))
+        if ($fallback -ne $black -or $white -eq $black) { throw 'theme cache location' }
+        $surfaceIcon = $setup.GetType('Setup').GetMethod('InstalledIcon',$flags)
+        $personalize = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'
+        $keys = @{shell='SystemUsesLightTheme'; apps='AppsUseLightTheme'}
+        foreach ($surface in $keys.Keys) {
+          $expected = if ([Microsoft.Win32.Registry]::GetValue($personalize,$keys[$surface],1) -eq 0) { $white } else { $black }
+          $actual = $surfaceIcon.Invoke($null,@($env:AURIGA_HELPER,$root,$surface))
+          if ($expected -ne $actual) { throw "wrong icon for $surface" }
+        }
+        [Console]::WriteLine([IO.Path]::GetFileName($black))
+        [Console]::WriteLine([IO.Path]::GetFileName($white))
+      `,
+      ],
+      {
+        env: {
+          ...process.env,
+          AURIGA_TRAY: tray,
+          AURIGA_WIZARD: wizard,
+          AURIGA_HELPER: helper,
+          AURIGA_INVERSE: inverseIcon,
+        },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 30000,
+      },
+    );
+    assert.equal(probe.status, 0, probe.error?.message ?? probe.stderr);
+    const names = probe.stdout.trim().split(/\r?\n/);
+    for (const [index, path] of [icon, inverseIcon].entries()) {
+      const expected = readFileSync(path);
+      const hash = createHash('sha256').update(expected).digest('hex');
+      assert.equal(names[index], `auriga-icon-${hash}.ico`);
+      assert.deepEqual(readFileSync(join(bin, names[index])), expected);
+    }
+  },
+);
+
 test('auriga-dsh.ico embeds HiDPI tray frames as 32-bit DIBs plus 256px PNG', () => {
   const buf = readFileSync(icon);
   assert.equal(buf.readUInt16LE(0), 0);

@@ -148,9 +148,6 @@ textarea:focus-visible,
   margin-bottom: 1.5rem;
   text-align: center;
 }
-.auriga-login-head .auriga-mark {
-  color: #9cc0dc;
-}
 .auriga-login-name {
   margin: 0;
   font-size: 1.25rem;

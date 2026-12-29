@@ -511,7 +511,24 @@ function isAutostartEnabled(root) {
   return existsSync(autostartDesktopPath(root));
 }
 
-function setAutostartEnabled(root, enabled) {
+// Keep the installer's GTK/KDE/GNOME precedence when the user recreates
+// the XDG entry. Source only the helper packaged alongside this tray.
+function desktopIcon(bin) {
+  const black = join(bin, 'auriga.png');
+  const white = join(bin, 'auriga-white.png');
+  if (!existsSync(white)) return black;
+  const helper = fileURLToPath(
+    new URL('../launcher/shell-integration.sh', import.meta.url),
+  );
+  const result = spawnSync(
+    '/bin/bash',
+    ['-c', 'source "$1" && desktop_icon "$2"', 'auriga', helper, bin],
+    { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  return result.status === 0 && result.stdout === white + '\n' ? white : black;
+}
+
+export function setAutostartEnabled(root, enabled) {
   const file = autostartDesktopPath(root);
   if (!enabled) {
     rmSync(file, { force: true });
@@ -519,7 +536,7 @@ function setAutostartEnabled(root, enabled) {
   }
   mkdirSync(dirname(file), { recursive: true });
   const launcherBin = join(root, 'bin', 'auriga-desktop');
-  const icon = join(root, 'bin', 'auriga.png');
+  const icon = desktopIcon(join(root, 'bin'));
   const content = [
     '[Desktop Entry]',
     'Type=Application',
@@ -1597,22 +1614,27 @@ async function runTray(root, dirs, socketPath, ownerFd) {
   }
 }
 
-const args = parseArgs(process.argv.slice(2));
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(
-  args.root ??
-    process.env.AURIGA_INSTALL_DIR ??
-    join(here, '..', '..', '..', '..'),
-);
-
-try {
-  await desktop(root, args.stop);
-} catch (error) {
-  if (!args.stop && error.message === privateSessionHint)
-    notify(privateSessionHint);
-  console.error(error.message || error);
-  // The uninstall CLI independently takes the installation and data locks.
-  process.exit(
-    args.stop && error.code === 'desktop.no_private_control' ? 3 : 1,
+if (
+  import.meta.main ??
+  resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)
+) {
+  const args = parseArgs(process.argv.slice(2));
+  const here = dirname(fileURLToPath(import.meta.url));
+  const root = resolve(
+    args.root ??
+      process.env.AURIGA_INSTALL_DIR ??
+      join(here, '..', '..', '..', '..'),
   );
+
+  try {
+    await desktop(root, args.stop);
+  } catch (error) {
+    if (!args.stop && error.message === privateSessionHint)
+      notify(privateSessionHint);
+    console.error(error.message || error);
+    // The uninstall CLI independently takes the installation and data locks.
+    process.exit(
+      args.stop && error.code === 'desktop.no_private_control' ? 3 : 1,
+    );
+  }
 }

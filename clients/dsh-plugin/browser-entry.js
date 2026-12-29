@@ -13518,7 +13518,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-desktop-summary-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
 .auriga-desktop-summary-header{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .auriga-desktop-summary-brand{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
-.auriga-desktop-summary-logo{flex:none;border-radius:12px}
+.auriga-desktop-summary-logo{flex:none}
 .auriga-desktop-summary-copy{min-width:0;display:flex;flex-direction:column;gap:4px}
 .auriga-desktop-summary-title{font-size:20px;font-weight:600;line-height:1.2;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-desktop-summary-version{font-size:13px;line-height:1.3;color:var(--dsw-alias-label-secondary,inherit)}
@@ -13632,6 +13632,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-home-sharing a:hover { text-decoration:underline; }
 .auriga-home-brand { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 680; }
 .auriga-home-brand svg { flex: none; }
+.auriga-brand-mark { --auriga-mark-color: #000; }
+@media (prefers-color-scheme: dark) { .auriga-brand-mark { --auriga-mark-color: #fff; } }
+body[data-ds-dark-theme] .auriga-brand-mark { --auriga-mark-color: #fff; }
+html[data-auriga-brand-scheme="dark"] .auriga-brand-mark { --auriga-mark-color: #fff; }
+html[data-auriga-brand-scheme="light"] .auriga-brand-mark { --auriga-mark-color: #000; }
+html[data-dsh-dream-skin-scheme="dark"] .auriga-brand-mark { --auriga-mark-color: #fff; }
+html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-color: #000; }
 .auriga-home-version {
   padding: 4px 8px; border: 1px solid var(--auriga-line); border-radius: var(--auriga-radius-md);
   background: var(--dsw-alias-bg-layer-2, transparent); color: var(--dsw-alias-label-secondary, inherit);
@@ -14821,6 +14828,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           theme: hostScheme(ctx.theme?.getTheme()),
           toast: undefined,
         };
+        // DSH can override the OS theme without enabling the optional skin.
+        // Feed all brand slots from the same live host snapshot.
+        const syncBrandScheme = (scheme) => {
+          const root = document.documentElement;
+          if (scheme) root?.setAttribute('data-auriga-brand-scheme', scheme);
+          else root?.removeAttribute('data-auriga-brand-scheme');
+        };
+        syncBrandScheme(state.theme);
+        own(() => syncBrandScheme(undefined));
         const emit = () => {
           if (!disposed) listeners.forEach((fn) => fn());
         };
@@ -14836,6 +14852,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           () =>
             ctx.on('theme/change', (snapshot) => {
               state.theme = hostScheme(snapshot);
+              syncBrandScheme(state.theme);
               emit();
             }),
           'auriga-shell: theme',
@@ -22375,22 +22392,33 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         // Public sidebar brand slots (single, root scope). A dynamically
         // registered occupant shadows the shipped brand; disposal restores it.
         const brandSvg =
-          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="88 89 1080 1080"><defs><linearGradient id="night" x2="1" y2="1"><stop stop-color="#02284f"/><stop offset="1" stop-color="#00102a"/></linearGradient><linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="546" y1="637" x2="656" y2="741"><stop stop-color="#fff"/><stop offset=".42" stop-color="#f9fbfd"/><stop offset="1" stop-color="#8db6d2"/></linearGradient><linearGradient id="twist" gradientUnits="userSpaceOnUse" x1="811" y1="312" x2="743" y2="399"><stop stop-color="#edffff"/><stop offset=".19" stop-color="#91e5fa"/><stop offset=".58" stop-color="#08749f"/><stop offset="1" stop-color="#004569"/></linearGradient><linearGradient id="aqua" gradientUnits="userSpaceOnUse" x1="813" y1="492" x2="961" y2="809"><stop stop-color="#002746"/><stop offset=".3" stop-color="#00607d"/><stop offset=".6" stop-color="#00bfc8"/><stop offset=".88" stop-color="#05f2e7"/><stop offset="1" stop-color="#53fff1"/></linearGradient><linearGradient id="orbit" gradientUnits="userSpaceOnUse" x1="616" y1="739" x2="642" y2="832"><stop stop-color="#004590"/><stop offset=".46" stop-color="#008dd5"/><stop offset="1" stop-color="#00fff3"/></linearGradient></defs><rect x="88" y="89" width="1080" height="1080" rx="190" fill="url(#night)"/><path fill="url(#orbit)" d="M305 866Q552 753 724 757C851 758 1005 824 1081 878C942 775 561 780 305 866Z"/><path fill="url(#aqua)" d="M807 439C886 627 799 755 719 757C851 762 1005 828 1081 878C1011 818 893 630 862 551L826 453Z"/><path fill="url(#silk)" d="M164 930C436 784 712 570 753 303Q759 275 779 289C803 363 840 446 793 539C674 762 390 827 164 930Z"/><path fill="url(#twist)" stroke="#76eaff" stroke-width="1.4" d="M754 308C761 246 831 319 842 415C847 469 842 517 876 584C852 546 828 475 797 419C777 381 751 344 754 308Z"/></svg>';
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="Auriga"><style>@media (prefers-color-scheme:dark){g,text{fill:#fff}}</style><g fill="#000000" fill-rule="evenodd"><g fill="#000000" transform="translate(5.952 45.08) scale(1.056)"><path d="M2 66C39 75 64 50 95 34Q72 34 49 42C77 15 115 9 148 19L140 -3C158 2 170 15 174 27L210 61Q218 69 212 78L203 92Q198 99 190 94Q174 84 151 79C129 93 118 118 117 142H48C75 103 112 75 160 52C116 54 83 94 46 91Q20 89 2 66Z"/></g></g></svg>';
         const brandUrl = 'data:image/svg+xml,' + encodeURIComponent(brandSvg);
+        const brandPath = {
+          transform: 'translate(8.112 47.48) scale(1.036)',
+          d: 'M2 69C42 76 60 50 96 34Q70 34 48 45C74 17 110 7 147 19L142 0C157 5 167 16 171 28L209 62C214 66.474 215 71 211 77L203 89C200 93.5 196.5 94.925 192 92C172 79 166 85 151 76C128 88 115 114 114 140H42C65 103 106 73 163 55C115 55 87 96 48 94C26 92.872 11 80 2 69Z',
+        };
+        const smallBrandPath = {
+          transform: 'translate(5.952 45.08) scale(1.056)',
+          d: 'M2 66C39 75 64 50 95 34Q72 34 49 42C77 15 115 9 148 19L140 -3C158 2 170 15 174 27L210 61Q218 69 212 78L203 92Q198 99 190 94Q174 84 151 79C129 93 118 118 117 142H48C75 103 112 75 160 52C116 54 83 94 46 91Q20 89 2 66Z',
+        };
         const BrandMark = ({ size = 24, className } = {}) =>
           h(
             'svg',
             {
               width: size,
               height: size,
-              viewBox: '0 0 64 64',
-              fill: 'none',
+              viewBox: '0 0 240 240',
               'aria-hidden': true,
               className: ['auriga-brand-mark', className]
                 .filter(Boolean)
                 .join(' '),
             },
-            h('image', { href: brandUrl, width: 64, height: 64 }),
+            h('path', {
+              ...(size <= 24 ? smallBrandPath : brandPath),
+              fill: 'var(--auriga-mark-color, #000)',
+              fillRule: 'evenodd',
+            }),
           );
         const BrandName = () =>
           h('span', { className: 'auriga-brand-name' }, BRAND_NAME);

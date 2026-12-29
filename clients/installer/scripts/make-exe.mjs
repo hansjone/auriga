@@ -92,6 +92,21 @@ function withAssemblyInfo({ title, description, version }, fn) {
   }
 }
 
+// The Windows shell only accepts one static executable icon. The wizard
+// and tray can additionally choose a light mark at runtime. A custom icon
+// still owns every surface when supplied by the packager.
+function themedIconArgs(icon) {
+  if (!icon) return [];
+  const args = [`/win32icon:${icon}`];
+  const brand = resolve(here, '../../../assets/brand');
+  if (resolve(icon) === join(brand, 'auriga-dsh.ico')) {
+    args.push(
+      `/resource:${join(brand, 'auriga-dsh-white.ico')},Auriga.White.ico`,
+    );
+  }
+  return args;
+}
+
 export function compileStub(output, icon, options = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
   const source = join(here, '..', 'windows', 'sfx', 'Stub.cs');
@@ -119,7 +134,7 @@ export function compileStub(output, icon, options = {}) {
           '/r:System.IO.Compression.FileSystem.dll',
           '/r:System.Web.Extensions.dll',
           `/win32manifest:${manifest}`,
-          ...(icon ? [`/win32icon:${icon}`] : []),
+          ...themedIconArgs(icon),
           `/out:${output}`,
           assemblyInfo,
           source,
@@ -156,7 +171,7 @@ export function compileTray(output, icon, options = {}) {
           '/r:System.Drawing.dll',
           '/r:System.Web.Extensions.dll',
           `/win32manifest:${join(here, '../windows/tray/app.manifest')}`,
-          ...(icon ? [`/win32icon:${icon}`] : []),
+          ...themedIconArgs(icon),
           `/out:${output}`,
           assemblyInfo,
           join(here, '..', 'windows', 'tray', 'Tray.cs'),

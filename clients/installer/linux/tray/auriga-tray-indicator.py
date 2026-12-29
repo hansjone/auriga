@@ -33,6 +33,39 @@ def has_display():
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
+def themed_icon(path, dark):
+    if dark and path and os.path.basename(path) == "auriga.png":
+        white = os.path.join(os.path.dirname(path), "auriga-white.png")
+        if os.path.isfile(white):
+            return white
+    return path
+
+
+def bind_gtk_icon(Gtk, path, display):
+    settings = Gtk.Settings.get_default()
+    probe = Gtk.Label()
+
+    def refresh(new_path=None):
+        nonlocal path
+        if new_path and os.path.isfile(new_path):
+            path = new_path
+        if not path or not os.path.isfile(path):
+            return
+        found, color = probe.get_style_context().lookup_color("theme_bg_color")
+        if found:
+            dark = (0.299 * color.red + 0.587 * color.green + 0.114 * color.blue) < 0.5
+        else:
+            dark = settings.get_property("gtk-application-prefer-dark-theme") or (
+                "dark" in (settings.get_property("gtk-theme-name") or "").lower()
+            )
+        display(themed_icon(path, dark))
+
+    for prop in ("gtk-theme-name", "gtk-application-prefer-dark-theme"):
+        settings.connect("notify::" + prop, lambda *_: refresh())
+    refresh()
+    return refresh
+
+
 def run_gtk_appindicator(indicator_mod_name, icon_path):
     import gi
 
@@ -57,6 +90,9 @@ def run_gtk_appindicator(indicator_mod_name, icon_path):
     )
     indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
     indicator.set_title("Auriga DSH")
+    refresh_icon = bind_gtk_icon(
+        Gtk, icon_path, lambda path: indicator.set_icon_full(path, "Auriga DSH")
+    )
 
     def build_gtk_menu(items):
         menu = Gtk.Menu()
@@ -93,8 +129,7 @@ def run_gtk_appindicator(indicator_mod_name, icon_path):
         return menu
 
     def apply_state(state):
-        if state.get("icon") and os.path.isfile(state["icon"]):
-            indicator.set_icon_full(state["icon"], "Auriga DSH")
+        refresh_icon(state.get("icon"))
         tooltip = state.get("tooltip")
         if tooltip:
             indicator.set_title(str(tooltip))
@@ -145,6 +180,17 @@ def run_qt_tray(qt_version, icon_path):
     tray = QSystemTrayIcon(icon)
     tray.setToolTip("Auriga DSH")
 
+    def refresh_icon(new_path=None):
+        nonlocal icon_path
+        if new_path and os.path.isfile(new_path):
+            icon_path = new_path
+        if icon_path and os.path.isfile(icon_path):
+            dark = app.palette().window().color().lightness() < 128
+            tray.setIcon(QIcon(themed_icon(icon_path, dark)))
+
+    app.paletteChanged.connect(lambda *_: refresh_icon())
+    refresh_icon()
+
     class Bridge(QObject):
         state_received = pyqtSignal(dict)
         quit_received = pyqtSignal()
@@ -183,8 +229,7 @@ def run_qt_tray(qt_version, icon_path):
         return menu
 
     def apply_state(state):
-        if state.get("icon") and os.path.isfile(state["icon"]):
-            tray.setIcon(QIcon(state["icon"]))
+        refresh_icon(state.get("icon"))
         tooltip = state.get("tooltip")
         if tooltip:
             tray.setToolTip(str(tooltip))
@@ -246,10 +291,9 @@ def run_gtk_status_icon(icon_path):
     from gi.repository import GLib, Gtk
 
     status_icon = Gtk.StatusIcon()
-    if icon_path and os.path.isfile(icon_path):
-        status_icon.set_from_file(icon_path)
-    else:
+    if not icon_path or not os.path.isfile(icon_path):
         status_icon.set_from_icon_name("application-x-executable")
+    refresh_icon = bind_gtk_icon(Gtk, icon_path, status_icon.set_from_file)
     status_icon.set_tooltip_text("Auriga DSH")
     status_icon.set_visible(True)
     current_menu = [Gtk.Menu()]
@@ -289,8 +333,7 @@ def run_gtk_status_icon(icon_path):
         return menu
 
     def apply_state(state):
-        if state.get("icon") and os.path.isfile(state["icon"]):
-            status_icon.set_from_file(state["icon"])
+        refresh_icon(state.get("icon"))
         tooltip = state.get("tooltip")
         if tooltip:
             status_icon.set_tooltip_text(str(tooltip))
