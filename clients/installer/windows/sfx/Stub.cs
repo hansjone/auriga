@@ -382,23 +382,34 @@ static class Setup
 
     // Older unattended upgrade scripts asked setup to disable business plugins.
     // Reject that request before setup can stop the client or change files.
-    internal static bool RequestsPluginRecovery(string[] args)
+    // Consume explicit opt-outs here so neither native setup nor the
+    // PowerShell fallback can reinterpret a retired switch or its value.
+    internal static string[] FilterRetiredRecoveryArgs(string[] args)
     {
-        foreach (string arg in args)
+        var forwarded = new List<string>();
+        for (int i = 0; i < args.Length; i++)
         {
+            string arg = args[i];
             int separator = arg.IndexOfAny(new[] { ':', '=' });
             string key = separator < 0 ? arg : arg.Substring(0, separator);
             if (!key.Equals("-RecoverPluginProfile", StringComparison.OrdinalIgnoreCase)
-                && !key.Equals("--recover-plugin-profile", StringComparison.OrdinalIgnoreCase)) continue;
-            if (ParseSwitchInlineValue(separator < 0 ? null : arg.Substring(separator + 1))) return true;
+                && !key.Equals("--recover-plugin-profile", StringComparison.OrdinalIgnoreCase))
+            {
+                forwarded.Add(arg);
+                continue;
+            }
+            string value = separator >= 0 ? arg.Substring(separator + 1)
+                : i + 1 < args.Length ? args[++i] : null;
+            if (ParseSwitchInlineValue(value)) return null;
         }
-        return false;
+        return forwarded.ToArray();
     }
 
     static int Start(string[] args)
     {
         bool silent = Array.Exists(args, a => a.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase));
-        if (RequestsPluginRecovery(args))
+        args = FilterRetiredRecoveryArgs(args);
+        if (args == null)
         {
             string message = DefaultUseEnglish()
                 ? "Setup stopped. Upgrades no longer disable business plugins. Remove the recovery option and try again. [desktop.plugin_recovery_removed]"

@@ -48,11 +48,20 @@ static class SfxStagingProbe
     // These options never call RunProbe, PrepareUpgrade or any installation API.
     static void ProbeRemovedRecoverySwitch()
     {
-        foreach (string arg in new[] { "-RecoverPluginProfile", "-recoverpluginprofile:$true", "-RecoverPluginProfile:1", "--recover-plugin-profile=true" })
-            Expect(Setup.RequestsPluginRecovery(new[] { "/VERYSILENT", arg }), "Missed retired recovery request " + arg);
-        foreach (string arg in new[] { "-RecoverPluginProfile:$false", "-RecoverPluginProfile:False", "-RecoverPluginProfile:0", "--recover-plugin-profile=false", "-RecoverPluginProfileExtra", @"-InstallDir:C:\path\-RecoverPluginProfile" })
-            Expect(!Setup.RequestsPluginRecovery(new[] { arg }), "Unexpected recovery request " + arg);
-        Expect(!Setup.RequestsPluginRecovery(new string[0]), "Normal install blocked");
+        foreach (string arg in new[] { "-RecoverPluginProfile", "-recoverpluginprofile:$true", "-RecoverPluginProfile:1", "--recover-plugin-profile=true", "--recover-plugin-profile=", "--recover-plugin-profile:maybe" })
+            Expect(Setup.FilterRetiredRecoveryArgs(new[] { "/VERYSILENT", arg }) == null, "Missed retired recovery request " + arg);
+        foreach (string value in new[] { "-NoShortcuts", "/VERYSILENT", "1", "true", "bad" })
+            Expect(Setup.FilterRetiredRecoveryArgs(new[] { "--recover-plugin-profile", value, "--recover-plugin-profile=false" }) == null, "Swallowed non-disable value " + value);
+        Expect(Setup.FilterRetiredRecoveryArgs(new[] { "-RecoverPluginProfile:0", "-RecoverPluginProfile" }) == null, "Missed later request");
+        string[] keep = { "/VERYSILENT", "-InstallDir", @"C:\apps\-RecoverPluginProfile", "-NoShortcuts", "-RecoverPluginProfileExtra", @"-InstallDir:C:\path\-RecoverPluginProfile" };
+        foreach (string value in new[] { "false", "0", "$FALSE" })
+        {
+            string[] input = { keep[0], "--recover-plugin-profile", value, keep[1], keep[2], "-recoverpluginprofile:$false", "-RecoverPluginProfile:False", "-RecoverPluginProfile:0", keep[3], "-RecoverPluginProfile", value, "--RECOVER-PLUGIN-PROFILE=false", keep[4], keep[5] };
+            string[] clean = Setup.FilterRetiredRecoveryArgs(input);
+            Expect(clean != null && clean.Length == keep.Length, "Unexpected forwarded count");
+            for (int i = 0; i < keep.Length; i++) Expect(clean[i] == keep[i], "Changed adjacent argument " + i);
+        }
+        Expect(Setup.FilterRetiredRecoveryArgs(new string[0]).Length == 0, "Normal install blocked");
     }
 
     static void ProbeIntegrityLogic()

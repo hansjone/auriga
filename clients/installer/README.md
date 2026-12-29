@@ -139,7 +139,7 @@ edge 精确放行这两种路径的 GET。客户端也使用相同匿名接口�
 
 托盘的“诊断客户端启动”可以检查发行核心是否可加载、业务插件清单是否可读。升级会在修改已有插件目录前创建快照，保留业务插件和配置。升级不会停用业务插件，也不会自动从旧快照恢复它们。需要停用插件时，请在工作台的插件管理中操作。
 
-旧 Windows 脚本若使用 `-RecoverPluginProfile` 或运行时的 `--recover-plugin-profile` 请求停用插件，安装会在开始前返回 `desktop.plugin_recovery_removed`。确认要保留原有插件后，移除该参数再运行安装程序。
+旧 Windows 脚本若使用 `-RecoverPluginProfile` 或运行时的 `--recover-plugin-profile` 请求停用插件，安装会在开始前返回 `desktop.plugin_recovery_removed`。确认要保留原有插件后，移除该参数再运行安装程序。安装包和运行时均接受显式关闭写法（例如 `--recover-plugin-profile false` 或 `--recover-plugin-profile=0`），安装包会在转交给原生安装器或 PowerShell 之前移除该选项和值。
 
 设置页的更新操作等待后台完成下载、校验和排队，不套用普通状态读取的 15 秒超时；下载的空闲超时和校验规则仍由后台执行。默认冒烟失败时，启动器仅输出固定原因码 `desktop.smoke_failed`，不输出上游配置或错误详情。
 

@@ -47,6 +47,19 @@ function options(argv) {
     if (argv[i].startsWith('--')) {
       const key = argv[i].slice(2);
       const next = argv[i + 1];
+      if (command === 'install') {
+        // Check each occurrence before the usual last-value-wins parsing.
+        const recovery = /^recover-plugin-profile(?:[=:](.*))?$/i.exec(key);
+        if (recovery) {
+          if (!/^(?:0|\$?false)$/i.test(String(recovery[1] ?? next).trim())) {
+            throw new Error(
+              '安装已停止。此版本不支持通过升级停用业务插件。请移除恢复参数后重试。[desktop.plugin_recovery_removed]',
+            );
+          }
+          if (recovery[1] === undefined) i += 1;
+          continue;
+        }
+      }
       if (next === undefined || next.startsWith('--')) values[key] = true;
       else {
         values[key] = next;
@@ -61,17 +74,6 @@ try {
   enableDesktopSystemCa();
   const { values, positional } = options(rest);
   if (command === 'install') {
-    for (const [key, value] of Object.entries(values)) {
-      const recovery = /^recover-plugin-profile(?:=(.*))?$/.exec(key);
-      if (
-        recovery &&
-        !/^(?:0|\$?false)$/i.test(String(recovery[1] ?? value).trim())
-      ) {
-        throw new Error(
-          '安装已停止。此版本不支持通过升级停用业务插件。请移除恢复参数后重试。[desktop.plugin_recovery_removed]',
-        );
-      }
-    }
     const payload = values.payload ?? join(here, '..', '..');
     const defaultsFile = join(payload, 'auriga', 'defaults.json');
     const defaults = existsSync(defaultsFile)

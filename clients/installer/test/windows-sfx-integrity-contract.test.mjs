@@ -78,7 +78,9 @@ test('retired plugin recovery stops before setup and leaves no wizard toggle', (
     'static int Start(string[] args)',
     'public static Slice OpenPayload',
   );
-  const guard = body.indexOf('if (RequestsPluginRecovery(args))');
+  const filter = body.indexOf('args = FilterRetiredRecoveryArgs(args);');
+  const guard = body.indexOf('if (args == null)');
+  assert.ok(filter >= 0 && guard > filter);
   const stop = body.indexOf('return 1;', guard);
   assert.ok(guard >= 0 && stop > guard);
   for (const op of [
@@ -117,6 +119,20 @@ test('legacy recovery CLI fails before reading payload or creating a profile', (
   for (const [flags, removed] of [
     [['--recover-plugin-profile'], true],
     [['--recover-plugin-profile=true'], true],
+    [['--RECOVER-PLUGIN-PROFILE:$TRUE'], true],
+    [['--recover-plugin-profile', '--progress'], true],
+    [['--recover-plugin-profile='], true],
+    [
+      ['--recover-plugin-profile', 'true', '--recover-plugin-profile', 'false'],
+      true,
+    ],
+    [
+      ['--recover-plugin-profile', '0', '--recover-plugin-profile', 'true'],
+      true,
+    ],
+    [['--recover-plugin-profile', '0'], false],
+    [['--RECOVER-PLUGIN-PROFILE:$FALSE', '--recover-plugin-profile=0'], false],
+    [['--recover-plugin-profile-extra'], false],
     [['--recover-plugin-profile', 'false'], false],
     [['--recover-plugin-profile=0'], false],
     [['--', '--recover-plugin-profile'], false],
