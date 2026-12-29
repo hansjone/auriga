@@ -1614,16 +1614,27 @@ sealed class TrayApp : ApplicationContext
 
     /// Ask the launcher to stop DSH (it applies a queued update on the way out) and wait.
     /// While an update is actively reporting progress, extend the wait instead of killing mid-copy.
-    bool StopLauncher(int stopSeconds, int idleUpdateSeconds = 300, int maxTotalSeconds = 1800)
+    bool StopLauncher(int stopSeconds, int idleUpdateSeconds = 300, int maxTotalSeconds = 1800, Action<int> onExit = null)
     {
         var p = launcher;
-        if (p == null || p.HasExited) return true;
+        if (p == null) return onExit == null;
+        if (p.HasExited)
+        {
+            if (onExit == null) return true;
+            onExit(p.ExitCode);
+            return p.ExitCode == 0;
+        }
         DateTime startedAt = DateTime.UtcNow;
         Send("stop");
         try { p.StandardInput.Close(); } catch (Exception) { }
         for (;;)
         {
-            if (p.WaitForExit(1000)) { p.WaitForExit(); return p.ExitCode == 0; }
+            if (p.WaitForExit(1000))
+            {
+                p.WaitForExit();
+                if (onExit != null) onExit(p.ExitCode);
+                return p.ExitCode == 0;
+            }
             DateTime now = DateTime.UtcNow;
             if ((now - startedAt).TotalSeconds >= maxTotalSeconds) break;
             long activityTicks = Interlocked.Read(ref lastUpdateActivityTicks);
@@ -1642,6 +1653,36 @@ sealed class TrayApp : ApplicationContext
         Desktop.KillTree(p.Id);
         p.WaitForExit(15000);
         return false;
+    }
+
+    bool ReadUpdateVersion(out string version)
+    {
+        version = null;
+        try { version = Desktop.Current(root); }
+        catch (Exception error) { Log("update version read failed: " + error.GetType().Name); }
+        if (!string.IsNullOrEmpty(version)) return true;
+        CloseUpdateProgress();
+        restarting = false;
+        busy = false;
+        UpdateMenu();
+        MessageBox.Show(Desktop.T("暂时无法确认当前版本。请稍后从开始菜单重新打开客户端，核对版本。", "Could not confirm the current version. Reopen the client from the Start Menu later to check the version."), Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return false;
+    }
+
+    static string UpdateFailureReason(bool switched, bool stopped, bool stopTimedOut, int? launcherExit, string failStage, string failCode, string logs)
+    {
+        string message;
+        if (switched)
+            message = Desktop.T("版本已切换，但启动器未正常退出。请从开始菜单重新打开客户端，核对版本。", "The version changed, but the launcher did not exit cleanly. Open the client from the Start Menu to check its version.");
+        else if (!stopped && stopTimedOut)
+            message = Desktop.T("DSH 停止超时，本次安装已中止。请从托盘再次选择“重启以完成更新”。", "Timed out waiting for DSH to stop. Select \"Restart to complete update\" in the tray to try again.");
+        else if (!stopped && launcherExit.HasValue)
+            message = Desktop.T("启动器异常退出（代码 " + launcherExit.Value + "），版本未切换。请从托盘重试更新。", "The launcher exited with code " + launcherExit.Value + ". The version did not change. Retry the update from the tray.");
+        else if (stopped)
+            message = Desktop.T("更新安装失败，已保留原版本。\n错误：", "Update installation failed. Previous version preserved.\nError: ") + failCode + " / " + failStage;
+        else
+            message = Desktop.T("更新或停止 Auriga 超时（或更新程序未能启动），本次未完成更新。\n错误：", "Timed out stopping Auriga or starting updater; update did not complete.\nError: ") + failCode + " / " + failStage;
+        return message + Desktop.T("\n日志目录：", "\nLogs: ") + logs;
     }
 
     Process StartUpdateWorker(ProcessStartInfo start)
@@ -1965,7 +2006,8 @@ sealed class TrayApp : ApplicationContext
         CloseDownloadProgress();
         dshStopTimedOut = false;
         restarting = true; busy = true; UpdateMenu();
-        string before = Desktop.Current(root);
+        string before;
+        if (!ReadUpdateVersion(out before)) return;
         ShowOrUpdateProgress(Desktop.T("正在准备安装更新，请稍候…", "Preparing to install update, please wait..."));
         ThreadPool.QueueUserWorkItem(delegate
         {
@@ -2011,6 +2053,8 @@ sealed class TrayApp : ApplicationContext
                 ThreadPool.QueueUserWorkItem(delegate
                 {
                     bool stopped;
+                    int? launcherExit = null;
+                    Action<int> recordExit = delegate(int code) { launcherExit = code; };
                     if (!hadRunningLauncher)
                     {
                         // Old launcher was already stopped. Give the freshly spawned launcher
@@ -2031,20 +2075,21 @@ sealed class TrayApp : ApplicationContext
                                 if (!File.Exists(Path.Combine(root, "desktop-pending", "release.json"))) break;
                                 Thread.Sleep(150);
                             }
-                            stopped = StopLauncher(120, 300, 1800);
+                            stopped = StopLauncher(120, 300, 1800, recordExit);
                         }
                     }
                     else
                     {
                         // Keep the progress window open: applyPending reports stages over stdout while stopping.
                         // Idle/max must stay wide: extract/copy may report a stage only once without heartbeat.
-                        stopped = StopLauncher(120, 300, 1800);
+                        stopped = StopLauncher(120, 300, 1800, recordExit);
                     }
                     Post(delegate
                     {
                         busy = false;
                         if (exiting) { restarting = false; CloseUpdateProgress(); return; }
-                        string after = Desktop.Current(root);
+                        string after;
+                        if (!ReadUpdateVersion(out after)) return;
                         if (stopped && after != before)
                         {
                             Log("update installed " + before + " -> " + after);
@@ -2095,11 +2140,7 @@ sealed class TrayApp : ApplicationContext
                             string failStage = Desktop.Str(failObj, "stage") ?? Desktop.Str(updateObj, "stage") ?? "apply";
                             string failCode = Desktop.Str(failObj, "code") ?? (stopped ? "updateFailed" : "timeout");
                             string logsDir = Desktop.Str(info, "logs") ?? root;
-                            string reason = !stopped && dshStopTimedOut
-                                ? Desktop.T("DSH 停止超时，本次安装已中止。请从托盘再次选择“重启以完成更新”。\n日志目录：", "Timed out waiting for DSH to stop. Update aborted; please select \"Restart to complete update\" again.\nLogs: ") + logsDir
-                                : stopped
-                                ? Desktop.T("更新安装失败，已保留原版本。\n错误：", "Update installation failed. Previous version preserved.\nError: ") + failCode + " / " + failStage + Desktop.T("\n日志目录：", "\nLogs: ") + logsDir
-                                : Desktop.T("更新或停止 Auriga 超时（或更新程序未能启动），本次未完成更新。\n错误：", "Timed out stopping Auriga or starting updater; update did not complete.\nError: ") + failCode + " / " + failStage + Desktop.T("\n日志目录：", "\nLogs: ") + logsDir;
+                            string reason = UpdateFailureReason(after != before, stopped, dshStopTimedOut, launcherExit, failStage, failCode, logsDir);
                             MessageBox.Show(reason, Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                         UpdateMenu();

@@ -552,8 +552,29 @@ export class ProcessTree {
     }
     return live;
   }
-  async stopTree() {
+  async stopTree({
+    platform = process.platform,
+    run = spawnSync,
+    wait = delay,
+  } = {}) {
     if (!this.record.root && this.record.children.length === 0) return;
+    // Windows can report a just-terminated process in the next snapshot.
+    // Share a short confirmation window across the entire tree. Never issue a
+    // second kill, swallow a failed inventory or forget a live writer.
+    const checks = [50, 150, 300, 500];
+    let deadline;
+    const confirmed = async (stopped) => {
+      if (await stopped()) return true;
+      if (platform !== 'win32') return false;
+      deadline ??= performance.now() + 1000;
+      while (checks.length) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) break;
+        await wait(Math.min(remaining, checks.shift()));
+        if (await stopped()) return true;
+      }
+      return false;
+    };
     const live = this.refresh();
     this.stoppedWriters = [this.record.root, ...this.record.children].filter(
       Boolean,
@@ -561,7 +582,7 @@ export class ProcessTree {
     for (const owned of live) {
       const current = this.list().find((p) => p.pid === owned.pid);
       if (!same(current, owned)) continue;
-      if (process.platform === 'linux') {
+      if (platform === 'linux') {
         try {
           process.kill(owned.pid, 'SIGTERM');
         } catch (error) {
@@ -569,7 +590,7 @@ export class ProcessTree {
         }
         continue;
       }
-      const result = spawnSync(
+      const result = run(
         'taskkill.exe',
         ['/PID', String(owned.pid), '/T', '/F'],
         {
@@ -581,14 +602,17 @@ export class ProcessTree {
       );
       if (
         result.status !== 0 &&
-        same(
-          this.list().find((p) => p.pid === owned.pid),
-          owned,
-        )
+        !(await confirmed(
+          () =>
+            !same(
+              this.list().find((p) => p.pid === owned.pid),
+              owned,
+            ),
+        ))
       )
         throw new Error('owned process tree stop failed');
     }
-    if (process.platform === 'linux' && live.length > 0) {
+    if (platform === 'linux' && live.length > 0) {
       const deadline = performance.now() + 5000;
       while (performance.now() < deadline && !(await this.isStopped()))
         await delay(100);
@@ -609,7 +633,7 @@ export class ProcessTree {
         }
       }
     }
-    if (live.length > 0 && !(await this.isStopped()))
+    if (live.length > 0 && !(await confirmed(() => this.isStopped())))
       throw new Error('owned processes remain alive');
     this.record.root = null;
     this.record.children = [];

@@ -34,6 +34,19 @@ function recordExit(
   finish(failure && !spawnFailed ? 'fail' : 'exit', details, result.at);
 }
 
+// A clean DSH exit does not prove that its descendants have stopped. Keep
+// cleanup separate in diagnostics and propagate any failure to the launcher.
+async function stopOwnedTree(tree, log) {
+  const finish = log?.start('dsh_cleanup');
+  try {
+    await tree.stopTree();
+    finish?.('ok');
+  } catch (error) {
+    finish?.('fail', classifyLaunchError(error, 'dsh_cleanup'));
+    throw error;
+  }
+}
+
 // A supervisor-initiated stop is a restart within this same Desktop session,
 // not an application exit. Wait for reconciliation to finish before deciding.
 export async function superviseDsh({
@@ -136,7 +149,7 @@ export async function superviseDsh({
         forced = true;
         onStopTimeout();
         console.error('DSH 未在正常停止窗口内退出，正在清理剩余进程。');
-        await tree.stopTree();
+        await stopOwnedTree(tree, log);
         console.error('DSH 进程树清理完成。');
         try {
           await supervisor?.recoverLock?.();
@@ -178,7 +191,7 @@ export async function superviseDsh({
           result.signal ?? 'none',
         );
       }
-      await tree.stopTree();
+      await stopOwnedTree(tree, log);
       if (code !== 0 || stopRequested()) {
         try {
           await supervisor?.recoverLock?.();

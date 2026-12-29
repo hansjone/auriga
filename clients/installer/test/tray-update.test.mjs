@@ -60,6 +60,21 @@ test('tray automatic download completion stays silent and schedules retry', () =
   );
 });
 
+test('tray update distinguishes a failed launcher from a stop timeout and keeps the updated version visible', () => {
+  assert.match(
+    source,
+    /onExit\(p\.ExitCode\);[\s\S]*?return p\.ExitCode == 0;/,
+  );
+  assert.equal(
+    source.match(/StopLauncher\(120, 300, 1800, recordExit\)/g)?.length,
+    2,
+  );
+  assert.match(
+    source,
+    /UpdateFailureReason\(after != before, stopped, dshStopTimedOut, launcherExit,/,
+  );
+});
+
 // Compile the actual production methods, not JS translations. Infrastructure is
 // deliberately stubbed so no real tray, network worker, timer or dialog starts.
 function method(name) {
@@ -83,6 +98,14 @@ test(
   { skip: process.platform !== 'win32', timeout: 60000 },
   (t) => {
     const base = tempBase(t);
+    const versionStart = source.indexOf('    bool ReadUpdateVersion(');
+    assert.notEqual(versionStart, -1);
+    const reasonStart = source.indexOf(
+      '    static string UpdateFailureReason(',
+    );
+    assert.notEqual(reasonStart, -1);
+    const reasonEnd = source.indexOf('\n    }', reasonStart);
+    assert.notEqual(reasonEnd, -1);
     const cs = join(base, 'TrayUpdateHarness.cs');
     const exe = join(base, 'TrayUpdateHarness.exe');
     writeFileSync(
@@ -103,6 +126,8 @@ class Desktop {
  public static string T(string zh, string en) { return zh; }
  public static Dictionary<string,object> Result;
  public static int Workers;
+ public static string Version;
+ public static string Current(string root) { if (Version == null) throw new System.IO.IOException("locked"); return Version; }
  public static bool Flag(Dictionary<string,object> d,string k) { return d != null && d.ContainsKey(k) && d[k] is bool && (bool)d[k]; }
  public static string Str(Dictionary<string,object> d,string k) { return d != null && d.ContainsKey(k) ? d[k] as string : null; }
  public static string Quote(string s) { return s; }
@@ -151,6 +176,8 @@ class Harness {
  int Restarts;
  void RestartForUpdate() { Restarts++; }
  void DownloadUpdate(bool background, bool manual=false) { Downloads++; LastBackground=background; manualDownloadPending=manual || !background; downloadingUpdate=true; busy=true; }
+ void CloseUpdateProgress() {}
+ ${source.slice(versionStart, reasonEnd + 6)}
  ${method('CloseDownloadProgress')}
  ${method('ShowPreparedUpdate')}
  ${method('ShowPreparationFailure')}
@@ -159,7 +186,20 @@ class Harness {
  ${method('CheckUpdate')}
  static void Assert(bool ok,string message) { if (!ok) throw new Exception(message); }
  public static void Main() {
+  string failed=UpdateFailureReason(false,false,false,1,"apply","timeout","logs");
+  Assert(failed.Contains("异常退出") && failed.Contains("代码 1") && !failed.Contains("超时") && failed.Contains("logs"),"launcher exit must not report timeout");
+  Assert(UpdateFailureReason(false,false,true,1,"apply","timeout","logs").Contains("DSH 停止超时"),"stop timeout must take priority");
+  Assert(UpdateFailureReason(true,false,false,1,"apply","timeout","logs").Contains("版本已切换"),"do not report a committed update as a rollback");
+  Assert(UpdateFailureReason(false,true,false,0,"verify","broken","logs").Contains("broken / verify"),"installation error should retain stage and code");
   var h=new Harness();
+  string version;
+  h.busy=h.restarting=true;
+  Assert(!h.ReadUpdateVersion(out version) && !h.busy && !h.restarting && MessageBox.Last.Contains("无法确认"),"read failure must release busy state without claiming a rollback");
+  Desktop.Version="";
+  Assert(!h.ReadUpdateVersion(out version),"empty version is not a committed switch");
+  Desktop.Version="1.0";
+  Assert(h.ReadUpdateVersion(out version) && version=="1.0","available version");
+  MessageBox.Calls=0;
   int[] minutes={1,2,4,8,16,30,30,30,30};
   foreach(int minute in minutes) { h.ScheduleUpdateRetry(); Assert(h.checkTimer.Interval==minute*60000,"retry schedule/cap"); }
   h.downloadingUpdate=true; h.busy=true;

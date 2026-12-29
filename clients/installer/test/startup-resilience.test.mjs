@@ -241,6 +241,82 @@ test('startShellAuth retries transient EBUSY and logs detailed failure fields to
   assert.equal(failRecord.detail, 'secure:acl_busy');
 });
 
+function stoppingTree(t, inventory) {
+  const home = mkdtempSync(join(tmpdir(), 'auriga-stop-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = { pid: 4321, parent: 1, createdAt: '2026-12-01T00:00:00.000Z' };
+  const tree = new ProcessTree(home, () => inventory(root));
+  tree.record.root = root;
+  const waits = [],
+    signals = [];
+  const options = {
+    platform: 'win32',
+    run(command, args) {
+      assert.equal(command, 'taskkill.exe');
+      signals.push(args[1]);
+      return { status: 0 };
+    },
+    wait(ms) {
+      waits.push(ms);
+    },
+  };
+  return { tree, root, options, waits, signals };
+}
+
+for (const status of [0, 1]) {
+  test(`Windows exit confirmation tolerates a retiring PID after taskkill status ${status}, without killing it twice`, async (t) => {
+    let i = 0;
+    const { tree, options, waits, signals } = stoppingTree(t, (root) =>
+      ++i <= 3 ? [root] : [],
+    );
+    const kill = options.run;
+    options.run = (...args) => ({ ...kill(...args), status });
+    await tree.stopTree(options);
+    assert.deepEqual(signals, ['4321']);
+    assert.deepEqual(waits, [50]);
+    assert.equal(tree.record.root, null);
+    assert.deepEqual(tree.record.children, []);
+  });
+  test(`Windows stop remains closed for a live writer after taskkill status ${status}`, async (t) => {
+    const { tree, root, options, waits, signals } = stoppingTree(t, (root) => [
+      root,
+    ]);
+    const kill = options.run;
+    options.run = (...args) => ({ ...kill(...args), status });
+    await assert.rejects(
+      tree.stopTree(options),
+      status
+        ? /owned process tree stop failed/
+        : /owned processes remain alive/,
+    );
+    assert.deepEqual(signals, ['4321']);
+    assert.equal(waits.length, 4);
+    assert.ok(waits.reduce((a, b) => a + b) <= 1000);
+    assert.deepEqual(tree.record.root, root);
+  });
+}
+test('Windows stop does not signal a reused PID, or add a wait to the clean path', async (t) => {
+  let reads = 0;
+  const { tree, options, signals, waits } = stoppingTree(t, (root) => [
+    ++reads === 1 ? root : { ...root, createdAt: '2026-12-01T00:05:00.000Z' },
+  ]);
+  await tree.stopTree(options);
+  assert.deepEqual(signals, []);
+  assert.deepEqual(waits, []);
+  assert.equal(tree.record.root, null);
+});
+test('Windows stop preserves the process journal when the confirmation inventory fails', async (t) => {
+  let reads = 0;
+  const { tree, root, options, signals, waits } = stoppingTree(t, (root) => {
+    if (++reads === 4) throw new Error('inventory unavailable');
+    return [root];
+  });
+  await assert.rejects(tree.stopTree(options), /inventory unavailable/);
+  assert.deepEqual(signals, ['4321']);
+  assert.deepEqual(waits, [50]);
+  assert.deepEqual(tree.record.root, root);
+});
+
 test('ProcessTree.reapOrphanDsh terminates only orphan bundled DSH node under the same root', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'auriga-reap-orphan-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

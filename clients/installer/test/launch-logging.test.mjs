@@ -322,6 +322,7 @@ test('launch correlates a Broker failure and a real superviseDsh nonzero child o
     'dsh_supervise',
     'dsh_spawn',
     'dsh_exit',
+    'dsh_cleanup',
   ])
     assert.ok(
       entries.some((entry) => entry.stage === stage && entry.phase === 'start'),
