@@ -61,7 +61,7 @@ function health(state: unknown, check: unknown) {
     case 'starting':
       return t('opsStarting');
     default:
-      return t('opsNoHealth');
+      return t('opsNoCheckResult');
   }
 }
 const filter = ref<

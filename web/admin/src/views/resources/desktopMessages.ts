@@ -37,7 +37,8 @@ const zh = {
   saveRules: '确认登记 {n} 条规则',
   editRules: '返回修改',
   finish: '关闭',
-  explain: '仅向已获授权且符合条件的设备分发。实际版本以客户端连接时为准。',
+  explain:
+    '仅向已获授权且符合条件的设备分发。实际版本以客户端连接时为准。设备记录按成员和客户端编号统计，可能包含旧记录。',
   incomplete: '预览不完整，请重新查询。',
   pageExpired:
     '当前分页已失效。已保留筛选条件，请关闭窗口，从第一页重新选择规则。',
@@ -45,7 +46,7 @@ const zh = {
   hasConflict: '存在版本策略冲突。请核对置顶的冲突成员，调整规则后重新预览。',
   noAudience: '当前范围没有有效成员。',
   covered: '覆盖成员 {n} 人',
-  known: '已知设备 {n} 台',
+  known: '桌面设备记录 {n} 条',
   missingDetails: '无设备明细 {n} 人',
   noDeviceReport: '尚无桌面设备上报',
   desktopReportHint:
@@ -66,8 +67,8 @@ const zh = {
   statusTitle: '桌面执行状态',
   statusAction: '查看状态',
   statusHint:
-    '匹配结果按最近上报的环境计算。上次自动执行与市场安装状态各有上报时间。成员可自行停用或卸载。设备上报“未安装”时，也可能是安装未成功。',
-  seen: '最近连接',
+    '设备记录按成员和客户端编号统计，可能包含旧记录。匹配结果按最近上报的环境计算。上次自动执行与市场安装状态各有上报时间。成员可自行停用或卸载。设备上报“未安装”时，也可能是安装未成功。',
+  seen: '最近上报环境',
   resolution: '匹配结果',
   targetVersion: '目标版本',
   lastRun: '上次自动执行',
@@ -160,7 +161,7 @@ const en: Record<keyof typeof zh, string> = {
   editRules: 'Back to edit',
   finish: 'Close',
   explain:
-    'Only authorized and eligible devices receive plugins. Versions are resolved at connection time.',
+    'Only authorized and eligible devices receive plugins. Versions are resolved at connection time. Device counts use member and client IDs and may include older records.',
   incomplete: 'Incomplete preview. Run the query again.',
   pageExpired:
     'The page expired. Your filters are unchanged. Close this window and select a rule again starting from the first page.',
@@ -170,7 +171,7 @@ const en: Record<keyof typeof zh, string> = {
     'Version policies conflict. Review the members listed first, adjust the rules and preview again.',
   noAudience: 'No active members in this scope.',
   covered: 'Members covered {n}',
-  known: 'Known devices {n}',
+  known: 'Desktop device records {n}',
   missingDetails: 'Members without device details {n}',
   noDeviceReport: 'No desktop device report yet',
   desktopReportHint:
@@ -192,8 +193,8 @@ const en: Record<keyof typeof zh, string> = {
   statusTitle: 'Desktop execution status',
   statusAction: 'View status',
   statusHint:
-    'Matches use the last reported environment. Automatic runs and installation states have separate report times. Members can disable or uninstall the plugin. “Not installed” can also mean an installation did not succeed.',
-  seen: 'Last seen',
+    'Device counts use member and client IDs and may include older records. Matches use the last reported environment. Automatic runs and installation states have separate report times. Members can disable or uninstall the plugin. “Not installed” can also mean an installation did not succeed.',
+  seen: 'Environment last reported',
   resolution: 'Match',
   targetVersion: 'Target version',
   lastRun: 'Last automatic run',

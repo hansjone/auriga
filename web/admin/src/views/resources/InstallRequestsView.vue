@@ -15,6 +15,7 @@ import {
   type InstallActor,
 } from '../../admin/resourceInstallApi';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { packageDetailPath } from '../../admin/resourcePackageRoute';
 import { resourceOperationError } from '../../admin/resourceOperationError';
 import ResourceModuleShell from '../../admin/ui/ResourceModuleShell.vue';
 import AdminStatus from '../../admin/ui/AdminStatus.vue';
@@ -361,10 +362,7 @@ onBeforeUnmount(() => {
               <td>
                 <RouterLink
                   :to="
-                    '/resources/' +
-                    (row.kind === 'plugin' ? 'plugins' : 'skills') +
-                    '/packages/' +
-                    encodeURIComponent(row.packageId)
+                    packageDetailPath(row.kind, row.packageId, row.versionId)
                   "
                   >{{ row.packageName
                   }}{{ row.version ? ' · ' + row.version : '' }}</RouterLink

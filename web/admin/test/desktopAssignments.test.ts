@@ -317,7 +317,12 @@ it.each(['zh-CN', 'en'] as const)(
     const empty = zh ? '尚无桌面设备上报' : 'No desktop device report yet';
     const tip = zh ? '登录桌面客户端' : 'sign in to the desktop client';
     expect(view.text()).toContain(zh ? '覆盖成员 2 人' : 'Members covered 2');
-    expect(view.text()).toContain(zh ? '已知设备 2 台' : 'Known devices 2');
+    expect(view.text()).toContain(
+      zh ? '桌面设备记录 2 条' : 'Desktop device records 2',
+    );
+    expect(view.text()).toContain(
+      zh ? '可能包含旧记录' : 'may include older records',
+    );
     expect(view.text()).toContain(count + ' 1');
     expect(view.text()).toContain(zh ? '范围外 1 人' : 'Outside scope 1');
     expect(view.text()).toContain(
@@ -352,7 +357,9 @@ it.each(['zh-CN', 'en'] as const)(
     });
     await click('desktop-status-refresh');
     expect(view.text()).toContain(count + ' 0');
-    expect(view.text()).toContain(zh ? '已知设备 3 台' : 'Known devices 3');
+    expect(view.text()).toContain(
+      zh ? '桌面设备记录 3 条' : 'Desktop device records 3',
+    );
     expect(view.text()).not.toContain(tip);
     expect(view.text()).not.toContain(empty);
     expect(request.mock.calls.map(([url]) => url)).toEqual([preview, preview]);
@@ -980,7 +987,7 @@ it('counts reapproval per device across preview batches and keeps prior results 
     });
   await click('desktop-preview');
   expect(view.text()).toContain('需重新审批 2 台');
-  expect(view.text()).toContain('已知设备 6');
+  expect(view.text()).toContain('桌面设备记录 6 条');
   expect(view.text()).toContain('无设备明细 49 人');
   expect(view.text()).toContain('缺少授权 0');
   expect(view.text()).toContain('无兼容版 1');
@@ -1115,7 +1122,7 @@ it('counts automatic install capability per device without double counting or re
   await click('desktop-preview');
   expect(view.text()).toContain('暂不支持自动安装 3 台');
   expect(view.text()).toContain('自动安装能力未知 1 台');
-  expect(view.text()).toContain('已知设备 5');
+  expect(view.text()).toContain('桌面设备记录 5 条');
   expect(view.text()).toContain('无设备明细 1 人');
   expect(view.text()).not.toContain('登录桌面客户端');
   expect(view.text()).toContain('无兼容版 1');

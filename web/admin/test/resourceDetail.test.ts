@@ -153,6 +153,55 @@ async function setup(
   return view;
 }
 
+it('shows the linked version when the server returns an older version first', async () => {
+  const older = {
+    ...version,
+    id: 'other',
+    version: '0.9.0',
+    manifest: { ...version.manifest, description: 'Separate older release' },
+  };
+  const view = await setup(false, [older, version]);
+  expect(view.text()).toContain('Example skill');
+  expect(view.text()).not.toContain('Separate older release');
+  expect(view.text()).not.toContain('与链接指定的版本不一致');
+});
+
+it('warns if the version in the link is no longer among the visible versions', async () => {
+  const fallback = { ...version, id: 'other', version: '0.9.0' };
+  const view = await setup(false, [fallback]);
+  expect(view.text()).toContain('与链接指定的版本不一致');
+  expect(view.text()).toContain('0.9.0');
+});
+
+it('warns as soon as a different version is shown while its review is pending', async () => {
+  let finish!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const review = vi.spyOn(api, 'review').mockImplementationOnce(async () => {
+    await delayed;
+    throw new Error('Review unavailable');
+  });
+  const view = await setup(false, [
+    {
+      ...version,
+      id: 'other',
+      version: '0.9.0',
+      state: 'rejected',
+      reviewId: 'review-b',
+    },
+  ]);
+  try {
+    expect(review).toHaveBeenCalledWith('review-b');
+    expect(view.text()).toContain('0.9.0');
+    expect(view.text()).toContain('与链接指定的版本不一致');
+  } finally {
+    finish();
+    await flushPromises();
+  }
+  expect(view.text()).toContain('与链接指定的版本不一致');
+});
+
 it('discards mismatched review evidence and refreshes the exact version on retry', async () => {
   const item: CatalogVersion = {
     ...version,

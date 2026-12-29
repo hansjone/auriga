@@ -136,6 +136,8 @@ export const catalogMessages = {
     detailFiles: '包内文件',
     detailReview: '审核记录',
     selectVersion: '选择版本',
+    linkedVersionMismatch:
+      '当前显示的版本与链接指定的版本不一致。请先核对版本再操作。',
     compareBase: '基准版本',
     compareTarget: '目标版本',
     compareAdvanced: '高级：直接输入版本 ID',
@@ -673,6 +675,8 @@ export const catalogMessages = {
     detailFiles: 'Package files',
     detailReview: 'Review history',
     selectVersion: 'Select version',
+    linkedVersionMismatch:
+      'The displayed version differs from the one in the link. Check the version before continuing.',
     compareBase: 'Base version',
     compareTarget: 'Target version',
     compareAdvanced: 'Advanced: enter version ID',
