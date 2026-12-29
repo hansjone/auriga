@@ -253,25 +253,24 @@ test('upgrading never rebuilds profile dependencies, even without an offline cac
   assert.equal(pluginVersion(f.dataHome), version);
 });
 
-test('legacy profile recovery preserves even malformed user plugin inputs', (t) => {
+test('upgrade preserves and snapshots even malformed plugin inputs', (t) => {
   const f = fixture(t);
-  put(f, { name: 'old' });
+  const old = put(f, { name: 'old' });
   const profile = profileDir(f.dataHome);
   writeFileSync(join(profile, 'package.json'), '{broken');
   rmSync(join(profile, 'cordis.patch.yml'));
   writeFileSync(join(profile, 'user-state.txt'), 'preserved');
   const before = pluginVersion(f.dataHome);
-  const next = put(
-    f,
-    { name: 'next', pluginVersion: '1.1.0', isolated: true },
-    { recoverPlugins: true },
-  );
+  const next = put(f, { name: 'next', pluginVersion: '1.1.0', isolated: true });
   assert.equal(readState(f.root).current, next.id);
   assert.equal(profileManifest(f.dataHome), '{broken');
   assert.equal(text(join(profile, 'user-state.txt')), 'preserved');
   assert.equal(existsSync(join(profile, 'cordis.patch.yml')), false);
   assert.equal(pluginVersion(f.dataHome), before);
-  assert.equal(next.profileBackup, undefined);
+  const snapshot = join(f.dataHome, 'profile-backups', 'auriga', old.id);
+  assert.equal(text(join(snapshot, '.complete')), old.id);
+  assert.equal(text(join(snapshot, 'profile', 'package.json')), '{broken');
+  assert.equal(text(join(snapshot, 'profile', 'user-state.txt')), 'preserved');
 });
 
 test('fresh install seeds profile, plugin, ownership marker and platform address', (t) => {

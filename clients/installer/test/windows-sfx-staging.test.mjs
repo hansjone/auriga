@@ -88,23 +88,43 @@ test(
     writeFileSync(
       join(stage, 'install.ps1'),
       `param([string]$InstallDir, [string]$DataHome)
+if ($args -match '^(-RecoverPluginProfile|--recover-plugin-profile|false$|0$)') { throw 'Retired option reached PowerShell' }
 [IO.File]::WriteAllText($env:AURIGA_TEST_SEEN_INSTALL, $InstallDir)
 `,
     );
     const exe = makeExe({ stage, out: join(base, 'setup.exe') });
-    const result = spawnSync(exe, ['/VERYSILENT'], {
-      encoding: 'utf8',
-      timeout: 30000,
-      env: {
-        ...process.env,
-        AURIGA_REGISTRY_KEY: registryKey,
-        AURIGA_TEST_SEEN_INSTALL: seen,
-      },
-    });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(
-      readFileSync(seen, 'utf8').trim().toLowerCase(),
-      existingRoot.toLowerCase(),
-    );
+    const run = (...flags) =>
+      spawnSync(exe, ['/VERYSILENT', ...flags], {
+        encoding: 'utf8',
+        timeout: 30000,
+        env: {
+          ...process.env,
+          AURIGA_REGISTRY_KEY: registryKey,
+          AURIGA_TEST_SEEN_INSTALL: seen,
+        },
+      });
+    writeFileSync(seen, 'not called');
+    const blocked = run('--recover-plugin-profile', 'true');
+    assert.ifError(blocked.error);
+    assert.equal(blocked.status, 1);
+    assert.equal(readFileSync(seen, 'utf8'), 'not called');
+    for (const flags of [
+      [],
+      [
+        '--recover-plugin-profile',
+        'false',
+        '-RecoverPluginProfile:$false',
+        '--recover-plugin-profile=0',
+      ],
+    ]) {
+      writeFileSync(seen, 'not called');
+      const result = run(...flags);
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.equal(
+        readFileSync(seen, 'utf8').trim().toLowerCase(),
+        existingRoot.toLowerCase(),
+      );
+    }
   },
 );

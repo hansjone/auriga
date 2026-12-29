@@ -23,6 +23,10 @@ param(
   [string]$CancelFile
 )
 $ErrorActionPreference = 'Stop'
+if ($RecoverPluginProfile) {
+  if ($Locale -match '^en($|-)') { throw 'Setup stopped. Upgrades no longer disable business plugins. Remove the recovery option and try again. [desktop.plugin_recovery_removed]' }
+  throw '安装已停止。此版本不支持通过升级停用业务插件。请移除恢复参数后重试。[desktop.plugin_recovery_removed]'
+}
 if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {
   try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 }
@@ -94,7 +98,6 @@ $argList = @($cli, 'install', '--payload', $payload, '--root', $InstallDir, '--d
 if ($Progress) { $argList += '--progress' }
 if ($MovePayload) { $argList += '--move-payload' }
 if ($ArchiveVerified) { $argList += '--archive-verified' }
-if ($RecoverPluginProfile) { $argList += '--recover-plugin-profile' }
 if ($CancelFile) { $argList += @('--cancel-file', $CancelFile) }
 if ($PlatformOrigin) { $argList += @('--platform-origin', $PlatformOrigin) }
 if ($PlatformAccessMode) { $argList += @('--platform-access-mode', $PlatformAccessMode) }

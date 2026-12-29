@@ -380,9 +380,44 @@ static class Setup
         return ExplicitInstallDir(args) ?? FindExistingInstallRoot() ?? DefaultInstallDir();
     }
 
+    // Older unattended upgrade scripts asked setup to disable business plugins.
+    // Reject that request before setup can stop the client or change files.
+    // Consume explicit opt-outs here so neither native setup nor the
+    // PowerShell fallback can reinterpret a retired switch or its value.
+    internal static string[] FilterRetiredRecoveryArgs(string[] args)
+    {
+        var forwarded = new List<string>();
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            int separator = arg.IndexOfAny(new[] { ':', '=' });
+            string key = separator < 0 ? arg : arg.Substring(0, separator);
+            if (!key.Equals("-RecoverPluginProfile", StringComparison.OrdinalIgnoreCase)
+                && !key.Equals("--recover-plugin-profile", StringComparison.OrdinalIgnoreCase))
+            {
+                forwarded.Add(arg);
+                continue;
+            }
+            string value = separator >= 0 ? arg.Substring(separator + 1)
+                : i + 1 < args.Length ? args[++i] : null;
+            if (ParseSwitchInlineValue(value)) return null;
+        }
+        return forwarded.ToArray();
+    }
+
     static int Start(string[] args)
     {
         bool silent = Array.Exists(args, a => a.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase));
+        args = FilterRetiredRecoveryArgs(args);
+        if (args == null)
+        {
+            string message = DefaultUseEnglish()
+                ? "Setup stopped. Upgrades no longer disable business plugins. Remove the recovery option and try again. [desktop.plugin_recovery_removed]"
+                : "安装已停止。此版本不支持通过升级停用业务插件。请移除恢复参数后重试。[desktop.plugin_recovery_removed]";
+            if (silent) { AttachParentConsoleIfNeeded(); Console.Error.WriteLine(message); }
+            else MessageBox.Show(message, Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return 1;
+        }
         if (!silent)
         {
             // Writable per-user installations must not be pushed into the
@@ -1533,7 +1568,6 @@ static class Setup
         bool progress = false;
         bool movePayload = false;
         bool archiveVerified = false;
-        bool recoverPluginProfile = false;
 
         if (args != null)
         {
@@ -1571,7 +1605,6 @@ static class Setup
                 else if (key.Equals("-Progress", StringComparison.OrdinalIgnoreCase)) progress = ParseSwitchInlineValue(inlineVal);
                 else if (key.Equals("-MovePayload", StringComparison.OrdinalIgnoreCase)) movePayload = ParseSwitchInlineValue(inlineVal);
                 else if (key.Equals("-ArchiveVerified", StringComparison.OrdinalIgnoreCase)) archiveVerified = ParseSwitchInlineValue(inlineVal);
-                else if (key.Equals("-RecoverPluginProfile", StringComparison.OrdinalIgnoreCase)) recoverPluginProfile = ParseSwitchInlineValue(inlineVal);
             }
         }
 
@@ -1625,7 +1658,6 @@ static class Setup
         if (progress) cliArgs.Add("--progress");
         if (movePayload) cliArgs.Add("--move-payload");
         if (archiveVerified) cliArgs.Add("--archive-verified");
-        if (recoverPluginProfile) cliArgs.Add("--recover-plugin-profile");
         if (!string.IsNullOrEmpty(cancelFile)) { cliArgs.Add("--cancel-file"); cliArgs.Add(cancelFile); }
         if (!string.IsNullOrEmpty(platformOrigin)) { cliArgs.Add("--platform-origin"); cliArgs.Add(platformOrigin); }
         if (!string.IsNullOrEmpty(platformAccessMode)) { cliArgs.Add("--platform-access-mode"); cliArgs.Add(platformAccessMode); }
@@ -2383,8 +2415,7 @@ sealed class Wizard : Form
     readonly CheckBox startMenuLink = new CheckBox { Left = 44, Top = 92, Width = W - 72, Height = 28, Text = "创建开始菜单快捷方式及卸载入口（默认启用）", Checked = true, Enabled = false, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
     readonly Label tasksStartupHeading = new Label { Left = 28, Top = 136, Width = W - 56, Height = 24, Font = new Font("Microsoft YaHei UI", 9, FontStyle.Bold), ForeColor = TitleText, Text = "启动选项：", Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
     readonly CheckBox autostartBox = new CheckBox { Left = 44, Top = 168, Width = W - 72, Height = 28, Text = "开机时自动启动 " + Setup.Brand + "(&S)", Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-    readonly CheckBox recoverPluginsBox = new CheckBox { Left = 44, Top = 202, Width = W - 72, Height = 28, Text = "离线恢复启动（备份并停用业务插件）", Visible = false, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-    readonly Label tasksHint = new Label { Left = 28, Top = 240, Width = W - 56, Height = 44, ForeColor = MutedText, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+    readonly Label tasksHint = new Label { Left = 28, Top = 208, Width = W - 56, Height = 66, ForeColor = MutedText, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
 
     // Ready summary controls
     readonly Label readyPrompt = new Label { Left = 28, Top = 18, Width = W - 56, Height = 26, ForeColor = TitleText, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
@@ -2449,7 +2480,6 @@ sealed class Wizard : Form
         startMenuLink.Text = T("创建开始菜单快捷方式及卸载入口（默认启用）", "Create Start Menu shortcuts and Uninstall entry (default)");
         tasksStartupHeading.Text = T("启动选项：", "Startup Options:");
         autostartBox.Text = T("开机时自动启动 " + Setup.Brand + "(&S)", "&Start " + Setup.Brand + " automatically at sign-in");
-        recoverPluginsBox.Text = T("离线恢复启动（备份并停用业务插件）", "Offline recovery start (back up and disable business plugins)");
         launch.Text = T("立即启动 " + Setup.Brand + "(&L)", "&Launch " + Setup.Brand + " now");
         openLog.Text = T("打开安装日志", "Open setup log");
         licenseBox.Text = Setup.LicenseAndNoticeText(en);
@@ -2504,7 +2534,7 @@ sealed class Wizard : Form
         pagePanels[PageWelcome].Controls.Add(MakeVerticalStack(welcomeTitle, welcomeIntro, welcomeHint));
         pagePanels[PageLicense].Controls.AddRange(new Control[] { licenseBox, acceptLicense, declineLicense });
         pagePanels[PageLocation].Controls.AddRange(new Control[] { locationPrompt, folder, browse, spaceInfo, dataHomeInfo });
-        pagePanels[PageTasks].Controls.AddRange(new Control[] { tasksShortcutHeading, desktopLink, startMenuLink, tasksStartupHeading, autostartBox, recoverPluginsBox, tasksHint });
+        pagePanels[PageTasks].Controls.AddRange(new Control[] { tasksShortcutHeading, desktopLink, startMenuLink, tasksStartupHeading, autostartBox, tasksHint });
         pagePanels[PageReady].Controls.AddRange(new Control[] { readyPrompt, summaryBox });
         pagePanels[PageProgress].Controls.AddRange(new Control[] { stepLabel, bar, percentLabel, progressDetail });
         pagePanels[PageFinish].Controls.Add(MakeVerticalStack(finishTitle, finishText, openLog, launch));
@@ -2752,7 +2782,6 @@ sealed class Wizard : Form
         lines.Add(autostartBox.Checked
             ? T("    · 开机时自动启动 ", "    - Launch at sign-in: ") + Setup.Brand
             : T("    · 不开启开机自动启动", "    - Do not launch automatically at sign-in"));
-        if (recoverPluginsBox.Checked) lines.Add(T("    · 备份业务插件并离线恢复启动", "    - Back up business plugins and start in offline recovery mode"));
         lines.Add("");
         lines.Add(string.Format(T("至少需要可用磁盘空间：约 {0:0} MB", "At least ~{0:0} MB of free disk space is required."), Math.Max(1.0, RequiredBytes() / 1048576.0)));
         return string.Join("\r\n", lines.ToArray());
@@ -2814,11 +2843,10 @@ sealed class Wizard : Form
         {
             Header(T("选择附加任务", "Select Additional Tasks"), T("选择安装 " + Setup.Brand + " 时希望同时执行的附加选项。", "Select the additional options you would like Setup to perform."));
             desktopLink.Enabled = existingRoot == null;
-            recoverPluginsBox.Visible = existingRoot != null;
             tasksHint.Text = existingRoot != null
                 ? T(
-                    "仅在业务插件配置损坏或无法离线重建时使用恢复。配置、会话和登录状态保留，插件备份存于用户数据目录。",
-                    "Use recovery only if business plugin configuration is damaged or cannot rebuild offline. Settings, sessions, and sign-in state are preserved.")
+                    "升级会保留业务插件及其配置。启动后可在工作台管理插件。",
+                    "Upgrades keep your business plugins and their settings. You can manage plugins in the workspace after launch.")
                 : T(
                     "以上启动选项在安装完成后可通过系统托盘调整。",
                     "You can change startup options anytime later from the system tray.");
@@ -3065,7 +3093,6 @@ sealed class Wizard : Form
         bool desktop = desktopLink.Checked;
         bool autostart = autostartBox.Checked;
         bool upgrade = existingRoot != null;
-        bool recoverPlugins = upgrade && recoverPluginsBox.Checked;
         var worker = new Thread(() =>
         {
             int code = 1;
@@ -3171,7 +3198,6 @@ sealed class Wizard : Form
                         "-Locale", en ? "en" : "zh",
                     };
                     if (archiveVerified) nativeArgs.Add("-ArchiveVerified");
-                    if (recoverPlugins) nativeArgs.Add("-RecoverPluginProfile");
                     if (!desktop && !upgrade) nativeArgs.Add("-NoDesktopShortcut");
                     nativeArgs.Add(autostart ? "-Autostart" : "-NoAutostart");
                     Log("stage: run-native-install");
@@ -3186,7 +3212,6 @@ sealed class Wizard : Form
                         + (archiveVerified ? " -ArchiveVerified" : "")
                         + " -CancelFile " + Setup.Quote(cancelFile)
                         + " -Locale " + (en ? "en" : "zh")
-                        + (recoverPlugins ? " -RecoverPluginProfile" : "")
                         + (desktop || upgrade ? "" : " -NoDesktopShortcut")
                         + (autostart ? " -Autostart" : " -NoAutostart");
                     Log("stage: run-install-ps1");
