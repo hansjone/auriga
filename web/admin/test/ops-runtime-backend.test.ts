@@ -1204,8 +1204,13 @@ describe('runtime backend workflows', () => {
         expect(rows()).toEqual(['init']);
         await group(en ? 'Not running 1' : '未运行 1');
         expect(rows()).toEqual(['offline']);
-        await group(en ? 'No check 1' : '未配置检查 1');
+        const noCheckResult = en ? 'No health result' : '未上报检查结果';
+        await group(noCheckResult + ' 1');
         expect(rows()).toEqual(['local']);
+        expect(w.get('[data-testid=inventory-item]').text()).toContain(
+          noCheckResult,
+        );
+        expect(w.text()).not.toContain(en ? 'No check 1' : '未配置检查 1');
         expect(w.text().match(/sha256:bbb/g)).toHaveLength(1);
         await w.get('input').setValue('  ABC ');
         expect(rows()).toEqual([]);

@@ -153,6 +153,26 @@ async function setup(
   return view;
 }
 
+it('shows the linked version when the server returns an older version first', async () => {
+  const older = {
+    ...version,
+    id: 'other',
+    version: '0.9.0',
+    manifest: { ...version.manifest, description: 'Separate older release' },
+  };
+  const view = await setup(false, [older, version]);
+  expect(view.text()).toContain('Example skill');
+  expect(view.text()).not.toContain('Separate older release');
+  expect(view.text()).not.toContain('与链接指定的版本不一致');
+});
+
+it('warns if the version in the link is no longer among the visible versions', async () => {
+  const fallback = { ...version, id: 'other', version: '0.9.0' };
+  const view = await setup(false, [fallback]);
+  expect(view.text()).toContain('与链接指定的版本不一致');
+  expect(view.text()).toContain('0.9.0');
+});
+
 it('discards mismatched review evidence and refreshes the exact version on retry', async () => {
   const item: CatalogVersion = {
     ...version,

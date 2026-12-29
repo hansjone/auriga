@@ -235,6 +235,37 @@ it('filters and paginates requests, suppresses self review and only revokes appr
     body: { decision: 'revoke', reason: 'left' },
   });
 });
+it.each(['plugin', 'skill'] as const)(
+  'opens the requested %s version rather than the first version in the package',
+  async (kind) => {
+    const versionId = packageB;
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      items: [{ ...request, kind, versionId }],
+      total: 1,
+    });
+    const router = await open(false, 'zh-CN', '?packageId=' + packageA);
+    const href = view
+      .findAll('a')
+      .find((a) => a.text() === 'Sample · 1.8.2')!
+      .attributes('href')!;
+    const target = router.resolve(href);
+    expect(target.path).toBe('/resources/' + kind + 's/packages/' + packageA);
+    expect(target.query).toEqual({ version: versionId });
+  },
+);
+
+it('does not manufacture an ID from the display version of an old request', async () => {
+  vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [request], total: 1 });
+  const router = await open();
+  const href = view
+    .findAll('a')
+    .find((a) => a.text() === 'Sample · 1.8.2')!
+    .attributes('href')!;
+  expect(router.resolve(href).fullPath).toBe(
+    '/resources/plugins/packages/' + packageA,
+  );
+});
+
 it('opens all statuses from an empty queue without losing the selected package or sending a decision', async () => {
   const get = vi
     .spyOn(apiClient, 'get')

@@ -48,7 +48,8 @@ export const runtimeZh = {
   opsReasonExists: '已存在相同任务编号的归档',
   opsCountRunning: '运行中 {count}',
   opsCountChecked: '健康检查通过 {ok}/{total}',
-  opsCountUnchecked: '未配置检查 {count}',
+  opsCountUnchecked: '未上报检查结果 {count}',
+  opsNoCheckResult: '未上报检查结果',
   opsCountStopped: '未运行 {count}',
   opsCountAll: '全部 {count}',
   opsFindService: '按容器名、镜像或版本筛选',
@@ -90,7 +91,7 @@ export const runtimeZh = {
 
   opsActualImages: '最近上报的镜像清单',
   opsSnapshot:
-    '执行器采集容器运行状态和 Docker 健康检查。未配置健康检查的服务仅显示运行状态。',
+    '执行器采集容器运行状态和 Docker 健康检查。运行中但未上报检查结果的容器不计入健康检查通过率，请核对是否配置了健康检查。',
   opsServiceHealth: '健康检查',
   opsHealthy: '健康',
   opsUnhealthy: '异常',
@@ -192,7 +193,8 @@ export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
   opsReasonExists: 'An archive already exists for this job',
   opsCountRunning: 'Running {count}',
   opsCountChecked: 'Healthy {ok}/{total}',
-  opsCountUnchecked: 'No check {count}',
+  opsCountUnchecked: 'No health result {count}',
+  opsNoCheckResult: 'No health result',
   opsCountStopped: 'Not running {count}',
   opsCountAll: 'All {count}',
   opsFindService: 'Filter containers, images or versions',
@@ -238,7 +240,7 @@ export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
     'Backup storage alert. Check disk space and retention cleanup.',
   opsActualImages: 'Last reported image inventory',
   opsSnapshot:
-    'The reporter collects container state and Docker health checks. Services without checks show runtime state only.',
+    'The reporter collects container state and Docker health checks. Running containers without a reported result do not count toward the health check pass rate. Check whether a health check is configured.',
   opsServiceHealth: 'Health check',
   opsHealthy: 'Healthy',
   opsUnhealthy: 'Unhealthy',

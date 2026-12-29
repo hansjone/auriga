@@ -35,6 +35,7 @@ import type { CatalogKind } from '../../admin/resourceCatalogUpload';
 import ResourceUploadPanel from './ResourceUploadPanel.vue';
 import ResourceAssignments from './ResourceAssignments.vue';
 import { filterCatalog } from '../../admin/resourceCatalogFilter';
+import { packageDetailPath } from '../../admin/resourcePackageRoute';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
 import { resourceOperationError } from '../../admin/resourceOperationError';
 import { strongEtag } from '../../admin/etag';
@@ -406,18 +407,15 @@ function stateTone(state?: string): 'ok' | 'warn' | 'bad' | 'neutral' {
       return 'neutral';
   }
 }
-function packageDetailPath(packageId: string, versionId?: string) {
-  const base =
-    kind.value === 'skill'
-      ? `/resources/skills/packages/${packageId}`
-      : `/resources/plugins/packages/${packageId}`;
-  return versionId ? { path: base, query: { version: versionId } } : base;
-}
 function goPackageDetail(p: CatalogPackage) {
   if (locked.value) return;
   void navigatePage(
     router.push(
-      packageDetailPath(p.id, p.latestVersion?.versionId ?? undefined),
+      packageDetailPath(
+        kind.value,
+        p.id,
+        p.latestVersion?.versionId ?? undefined,
+      ),
     ),
   );
 }

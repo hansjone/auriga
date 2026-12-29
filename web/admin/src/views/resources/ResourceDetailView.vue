@@ -90,6 +90,15 @@ const member = shallowRef<Awaited<ReturnType<typeof adminApi.membership>>>();
 const pack = shallowRef<CatalogPackage>();
 const versions = shallowRef<CatalogVersion[]>([]);
 const selected = shallowRef<CatalogVersion>();
+const versionMismatch = computed(() => {
+  const id = route.query.version;
+  return (
+    typeof id === 'string' &&
+    !!id &&
+    !!selected.value &&
+    selected.value.id !== id
+  );
+});
 const review = shallowRef<CatalogReview>();
 const authorFeedback = shallowRef<{
   version: CatalogVersion;
@@ -406,7 +415,7 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
       queryVersion &&
       !selected.value
     ) {
-      // A catalog link names the latest version, while the server pages oldest first.
+      // Catalog and installation request links may name a version on a later page.
       // Use only server cursors. Commit the trail atomically once the link is resolved.
       let candidate = page;
       const visited = new Set<string>();
@@ -1223,6 +1232,13 @@ onBeforeUnmount(() => {
       {{ error }}
     </p>
 
+    <p
+      v-if="pack && !versionsLoading && versionMismatch"
+      class="org-notice"
+      role="status"
+    >
+      {{ t('linkedVersionMismatch') }}
+    </p>
     <template v-if="pack && !selected && !versionsLoading">
       <header class="resource-detail-head">
         <div class="resource-detail-head__row">
