@@ -57,8 +57,8 @@ it('公共产品首页显示公开版本与下载入口', async () => {
   });
   vi.stubGlobal('fetch', get);
   const { view } = await landing();
-  expect(view.text()).toContain('0.1.0');
-  expect(view.text()).toContain('下载 Windows 版');
+  expect(view.text()).not.toContain('0.1.0');
+  expect(view.get('.download-button').text()).toBe('下载 Windows 版');
   expect(view.get('h1').text()).toBe('探索未至之境');
   expect(
     view
@@ -68,7 +68,7 @@ it('公共产品首页显示公开版本与下载入口', async () => {
   expect(view.get('.sign-in').attributes('href')).toBe('/login');
   expect(view.findAll('a[href="/login"]')).toHaveLength(1);
   expect(view.get('header nav .sign-in').text()).toBe('登录');
-  expect(view.get('[data-platform="win-x64"] summary').text()).toContain(
+  expect(view.get('[data-platform="win-x64"] a').attributes('title')).toContain(
     '0.1.0',
   );
   expect(view.get('.download-button').attributes('href')).toBe(
@@ -145,7 +145,7 @@ it('稳定版缺失时按平台回退到公测版，隐藏未发布的系统', a
   const { view, navigate } = await landing();
   expect(navigate).not.toHaveBeenCalled();
   expect(get).toHaveBeenCalledTimes(4);
-  expect(view.text()).toContain('下载 Windows 公测版');
+  expect(view.get('.download-button').text()).toBe('下载 Windows 公测版');
   expect(view.find('[data-platform="linux-x64"]').exists()).toBe(false);
   expect(view.text()).not.toContain('暂无可用版本');
   expect(view.findAll('.download-button')).toHaveLength(1);

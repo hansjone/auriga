@@ -24,7 +24,6 @@ const hasResult = ref(false);
         v-for="platform in platforms"
         :key="platform"
         :platform="platform"
-        :variant="variant"
         @visible="hasResult = true"
         @empty="platforms = platforms.filter((item) => item !== platform)"
       />
@@ -34,28 +33,31 @@ const hasResult = ref(false);
 
 <style scoped>
 .desktop-download {
+  --download-bg: var(--auriga-field-bg);
   min-width: 0;
-  text-align: left;
 }
 .platforms {
-  border: 1px solid var(--portal-row-border);
-  border-radius: 14px;
-  background: var(--portal-row-bg);
-  color: var(--auriga-text);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 12px;
 }
-.desktop-download.is-hero {
-  --portal-row-border: #ffffff26;
-  --portal-row-bg: #0a192bd9;
+.is-hero {
+  --download-bg: #122d48d9;
   --auriga-text: #f2f8ff;
   --auriga-muted: #adc2d9;
-  --portal-link: #8ce4e0;
-  --auriga-field-hover: #91c4ff16;
-  --auriga-field-bg: #040e1d80;
-  --auriga-border: #ffffff26;
+  --portal-link: #9acafb;
   --auriga-border-strong: #ffffff40;
   --auriga-focus: #8ce4e0;
 }
-.platform-download + .platform-download {
+.is-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding-top: 20px;
   border-top: 1px solid var(--portal-row-border);
 }
 </style>

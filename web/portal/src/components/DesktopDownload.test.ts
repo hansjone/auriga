@@ -14,212 +14,40 @@ const manifest = {
   publishedAt: '2026-11-12T00:00:00Z',
   sha256: 'a'.repeat(64),
 };
-it('完整包详情提示旧 Windows 更新器的升级办法，区分更新清单过期和文件下载', async () => {
-  api.get.mockImplementation(async (url: string) => ({
-    ...manifest,
-    platform: url.includes('linux-x64') ? 'linux-x64' : 'win-x64',
-    notAfter: '2020-01-01T00:00:00Z',
-  }));
-  const view = mount(DesktopDownload, {
-    global: { plugins: [createAurigaI18n('zh-CN')] },
-  });
-  await flushPromises();
-  const windows = view.get('[data-platform="win-x64"]');
-  const linux = view.get('[data-platform="linux-x64"]');
-  expect(windows.get('details').text()).toContain('覆盖安装');
-  expect(windows.text()).toContain('保留原数据');
-  expect(linux.text()).not.toContain('覆盖安装');
-  for (const platform of [windows, linux]) {
-    expect(platform.text()).toContain('自动更新清单已过期');
-    expect(platform.get('a').attributes('href')).toBe(
-      '/api/resource/v1/desktop/packages/4',
-    );
-  }
-  view.unmount();
-});
-it('英文详情提供 Windows 完整安装建议，有效清单不提示过期', async () => {
-  api.get.mockResolvedValue({ ...manifest, notAfter: '2099-01-01T00:00:00Z' });
-  const view = mount(DesktopDownload, {
-    global: { plugins: [createAurigaI18n('en')] },
-  });
-  await flushPromises();
-  expect(view.get('[data-platform="win-x64"] details').text()).toContain(
-    'existing installation folder',
-  );
-  expect(view.text()).not.toContain('has expired');
-  view.unmount();
-});
-it.each(['open-later', 'keep-open', 'return-to-page'] as const)(
-  '页面跨过有效期时更新提示并保留整包入口 %s',
-  async (scenario) => {
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-    const start = Date.parse('2026-12-27T00:00:00Z');
-    vi.setSystemTime(start);
+it.each(['hero', 'compact'] as const)(
+  '每个平台只展示下载按钮，版本与大小放在悬停提示中 (%s)',
+  async (variant) => {
     api.get.mockImplementation(async (url: string) => ({
       ...manifest,
       platform: url.includes('linux-x64') ? 'linux-x64' : 'win-x64',
-      notAfter: new Date(start + 3000).toISOString(),
+      notAfter: '2020-01-01T00:00:00Z',
     }));
+    const i18n = createAurigaI18n('zh-CN');
     const view = mount(DesktopDownload, {
-      global: { plugins: [createAurigaI18n('zh-CN')] },
+      props: { variant },
+      global: { plugins: [i18n] },
     });
-    try {
-      await flushPromises();
-      const windows = view.get('[data-platform="win-x64"]');
-      const details = windows.get('details');
-      const open = async () => {
-        (details.element as HTMLDetailsElement).open = true;
-        await details.trigger('toggle');
-      };
-      expect(details.text()).toContain('自动更新清单有效至');
-      if (scenario === 'open-later') {
-        vi.setSystemTime(start + 4000);
-        await open();
-      } else {
-        await open();
-        if (scenario === 'keep-open') {
-          await vi.advanceTimersByTimeAsync(2999);
-          expect(details.text()).not.toContain('清单已过期');
-          await vi.advanceTimersByTimeAsync(1);
-        } else {
-          vi.setSystemTime(start + 4000);
-          document.dispatchEvent(new Event('visibilitychange'));
-          await flushPromises();
-        }
-      }
-      expect(details.text()).toContain('自动更新清单已过期');
-      expect(windows.get('a').attributes('href')).toBe(
+    await flushPromises();
+    expect(view.get('section').attributes('aria-label')).toBe('Auriga DSH');
+    for (const platform of view.findAll('[data-platform]')) {
+      expect(platform.get('a').attributes('title')).toBe('2.1.0 · 1.0 MiB');
+      expect(platform.text()).not.toMatch(/2\.1\.0|MiB/);
+      expect(platform.get('a').attributes('href')).toBe(
         '/api/resource/v1/desktop/packages/4',
       );
-    } finally {
-      view.unmount();
-      vi.useRealTimers();
+      expect(platform.get('a').text()).toMatch(/^下载 (Windows|Linux x64) 版$/);
     }
+    expect(view.findAll('a')).toHaveLength(2);
+    expect(view.find('details,button,code').exists()).toBe(false);
+    expect(view.text()).not.toMatch(/校验|SHA-256|清单|覆盖安装/);
+    expect(view.html()).not.toContain(manifest.sha256);
+    i18n.global.locale.value = 'en';
+    await flushPromises();
+    expect(view.get('a').text()).toBe('Download for Windows');
+    expect(view.text()).not.toMatch(/checksum|manifest|SHA-256/i);
+    view.unmount();
   },
 );
-
-it('清单超过单个计时器范围时分段计时，面板关闭和卸载后释放计时器', async () => {
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  const start = Date.parse('2026-12-27T00:00:00Z');
-  const limit = 2_147_483_647;
-  vi.setSystemTime(start);
-  api.get.mockResolvedValue({
-    ...manifest,
-    notAfter: new Date(start + limit + 60000).toISOString(),
-  });
-  const view = mount(DesktopDownload, {
-    global: { plugins: [createAurigaI18n('zh-CN')] },
-  });
-  try {
-    await flushPromises();
-    const details = view.get('[data-platform="win-x64"] details');
-    const toggle = async (open: boolean) => {
-      (details.element as HTMLDetailsElement).open = open;
-      await details.trigger('toggle');
-      await vi.advanceTimersByTimeAsync(0);
-    };
-    await toggle(true);
-    await vi.advanceTimersByTimeAsync(limit);
-    expect(details.text()).toContain('有效至');
-    expect(vi.getTimerCount()).toBe(1);
-    await toggle(false);
-    expect(vi.getTimerCount()).toBe(0);
-    await toggle(true);
-    expect(vi.getTimerCount()).toBe(1);
-  } finally {
-    view.unmount();
-    const remaining = vi.getTimerCount();
-    vi.useRealTimers();
-    expect(remaining).toBe(0);
-  }
-});
-
-it('显示平台版本、摘要并链接到固定下载接口', async () => {
-  api.get.mockResolvedValue({
-    ...manifest,
-    sequence: 4,
-    version: '2.1.0',
-    sizeBytes: 1048576,
-    publishedAt: '2026-11-12T00:00:00Z',
-    sha256: 'a'.repeat(64),
-  });
-  const view = mount(DesktopDownload, {
-    global: { plugins: [createAurigaI18n('zh-CN')] },
-  });
-  await flushPromises();
-  expect(view.text()).toContain('2.1.0');
-  expect(view.text()).toContain('a'.repeat(64));
-  expect(view.get('a').attributes('href')).toBe(
-    '/api/resource/v1/desktop/packages/4',
-  );
-  view.unmount();
-});
-
-it.each([true, false])('复制校验值的成功/失败反馈：%s', async (success) => {
-  api.get.mockResolvedValue(manifest);
-  const writeText = success
-    ? vi.fn().mockResolvedValue(undefined)
-    : vi.fn().mockRejectedValue(new Error('denied'));
-  vi.stubGlobal('navigator', { clipboard: { writeText } });
-  const view = mount(DesktopDownload, {
-    global: { plugins: [createAurigaI18n('zh-CN')] },
-  });
-  await flushPromises();
-  await view.get('.release-panel button').trigger('click');
-  await flushPromises();
-  expect(writeText).toHaveBeenCalledExactlyOnceWith(manifest.sha256);
-  expect(view.get('[role=status]').text()).toBe(
-    success ? '已复制' : '复制失败，请手动复制',
-  );
-  view.unmount();
-});
-
-it('剪贴板不可用时仍保留可手动复制的完整校验值', async () => {
-  api.get.mockResolvedValue(manifest);
-  vi.stubGlobal('navigator', {});
-  const view = mount(DesktopDownload, {
-    global: { plugins: [createAurigaI18n('en')] },
-  });
-  await flushPromises();
-  await view.get('.release-panel button').trigger('click');
-  await flushPromises();
-  expect(view.get('[role=status]').text()).toContain('Copy failed');
-  expect(view.get('code').text()).toBe(manifest.sha256);
-  view.unmount();
-});
-
-it('Esc 恢复焦点、点外部关闭，显示本地化时间与品牌无障碍名称', async () => {
-  api.get.mockResolvedValue(manifest);
-  const i18n = createAurigaI18n('en');
-  const view = mount(DesktopDownload, {
-    attachTo: document.body,
-    global: { plugins: [i18n] },
-  });
-  await flushPromises();
-  const details = view.get('details').element as globalThis.HTMLDetailsElement;
-  details.open = true;
-  document.dispatchEvent(
-    new globalThis.KeyboardEvent('keydown', { key: 'Escape' }),
-  );
-  expect(details.open).toBe(false);
-  expect(document.activeElement).toBe(view.get('summary').element);
-  details.open = true;
-  await view.get('.release-panel').trigger('click');
-  expect(details.open).toBe(true);
-  document.body.click();
-  expect(details.open).toBe(false);
-  expect(view.get('section').attributes('aria-label')).toBe('Auriga DSH');
-  expect(view.get('time').attributes('datetime')).toBe(manifest.publishedAt);
-  const formatted = new Intl.DateTimeFormat('en', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(manifest.publishedAt));
-  expect(view.get('time').text()).toBe(formatted);
-  i18n.global.locale.value = 'zh-CN';
-  await flushPromises();
-  expect(view.get('time').text()).not.toBe(formatted);
-  view.unmount();
-});
 it('服务失败时不给虚假下载按钮', async () => {
   api.get.mockRejectedValue(new Error('offline'));
   const view = mount(DesktopDownload, {
@@ -390,7 +218,7 @@ it.each(['hero', 'compact'] as const)(
   },
 );
 it.each(['zh-CN', 'en'] as const)(
-  '工作台直接展示版本与大小，下载与校验操作独立 (%s)',
+  '工作台标明公测版本与大小，另一平台可单独重试 (%s)',
   async (locale) => {
     api.get.mockImplementation(async (url: string) => {
       if (url.includes('linux-x64')) throw new Error('offline');
@@ -408,19 +236,14 @@ it.each(['zh-CN', 'en'] as const)(
     });
     await flushPromises();
     const win = view.get('[data-platform="win-x64"]');
-    const summary = win.get('summary');
-    expect(win.get('details').attributes('open')).toBeUndefined();
-    expect(summary.text()).toContain('2.1.0');
-    expect(summary.text()).toContain('1.0 MiB');
-    expect(summary.text()).toContain(locale === 'en' ? 'Beta' : '公测版');
-    expect(win.get('a').attributes('aria-label')).toBe(
+    expect(win.get('a').attributes('title')).toBe('2.1.0 · 1.0 MiB');
+    expect(win.get('a').text()).toBe(
       locale === 'en' ? 'Download Windows beta' : '下载 Windows 公测版',
     );
     expect(win.get('a').attributes('href')).toBe(
       '/api/resource/v1/desktop/packages/4',
     );
-    expect(win.find('details a').exists()).toBe(false);
-    expect(win.get('details code').text()).toBe(manifest.sha256);
+    expect(win.find('details').exists()).toBe(false);
     const linux = view.get('[data-platform="linux-x64"]');
     expect(linux.get('button').text()).toBe(locale === 'en' ? 'Retry' : '重试');
     expect(linux.find('a').exists()).toBe(false);

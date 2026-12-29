@@ -437,8 +437,8 @@ async function logout() {
   font-size: var(--auriga-font-md);
 }
 .downloads-row h2 {
-  margin: 0 0 14px;
-  font-size: 19px;
+  margin: 0;
+  font-size: 16px;
   line-height: 1.4;
   font-weight: 600;
   color: var(--auriga-text);

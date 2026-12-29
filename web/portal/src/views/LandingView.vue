@@ -3,7 +3,6 @@ import { computed } from 'vue';
 import { BrandMark } from '@auriga/shared';
 import { useI18n } from 'vue-i18n';
 import DesktopDownload from '../components/DesktopDownload.vue';
-import AurigaBackdrop from '../components/AurigaBackdrop.vue';
 
 const { locale } = useI18n();
 const messages = {
@@ -25,7 +24,6 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
 
 <template>
   <div class="landing">
-    <AurigaBackdrop variant="hero" />
     <header class="landing-nav">
       <a class="landing-brand" href="/" :aria-label="copy.home">
         <BrandMark :size="32" />
@@ -59,156 +57,176 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
   position: relative;
   isolation: isolate;
   width: 100%;
-  height: 100vh;
-  height: 100dvh;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   grid-template-rows: auto 1fr;
-  background: #04070e;
-  color: #edf3fa;
-  overflow-x: hidden;
-  overflow-y: auto;
+  background: #02142a;
+  color: #f4f9ff;
 }
-.landing-nav {
-  position: relative;
-  z-index: 2;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 18px 28px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.landing-nav::after {
+.landing::before {
   content: '';
   position: absolute;
-  left: 28px;
-  right: 28px;
-  bottom: 0;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(148, 184, 224, 0.14) 24%,
-    rgba(148, 184, 224, 0.14) 76%,
-    transparent 100%
-  );
+  z-index: -1;
+  inset: 0;
+  background:
+    linear-gradient(180deg, #010f23b3, transparent 22%),
+    linear-gradient(90deg, #02132970, transparent 64%),
+    url('./auriga-night.webp') 62% 54% / cover no-repeat;
+}
+.landing-nav,
+.hero {
+  width: min(86%, 1360px);
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+.landing-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: clamp(20px, 3.8vh, 42px);
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .landing-brand {
   display: inline-flex;
-  gap: 8px;
   align-items: center;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: #f3f7fc;
+  gap: 10px;
+  color: inherit;
   text-decoration: none;
-  transition: opacity 0.18s ease;
-}
-.landing-brand:hover {
-  opacity: 0.9;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
 }
 .brand-sub {
   font-weight: 450;
-  color: #8aa4c2;
-  letter-spacing: 0.02em;
+  color: #bad2e7;
 }
 nav {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 16px;
 }
-.language {
-  border: 1px solid transparent;
-  background: transparent;
-  color: #93a7be;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  padding: 8px 10px;
-  border-radius: 7px;
-  cursor: pointer;
-  transition:
-    color 0.18s ease,
-    background-color 0.18s ease,
-    border-color 0.18s ease;
-}
-.language:hover {
-  color: #eef4fb;
-  background: rgba(148, 184, 224, 0.08);
-  border-color: rgba(148, 184, 224, 0.14);
-}
-.hero {
-  position: relative;
-  z-index: 1;
-  min-height: 0;
-  display: grid;
-  align-items: center;
-  text-align: center;
-  padding: 36px 5% 8vh;
-}
-.hero-content {
-  width: 100%;
-  max-width: 660px;
-  margin: auto;
-  min-width: 0;
-}
-h1 {
-  font-size: clamp(34px, 4.5vw, 60px);
-  font-weight: 660;
-  line-height: 1.18;
-  letter-spacing: -0.02em;
-  text-wrap: balance;
-  margin: 0 0 18px;
-  color: #f3f8ff;
-  text-shadow: 0 2px 14px #06132c;
-}
-.hero-sub {
-  color: #bdcfe4;
-  font-size: clamp(15px, 1.4vw, 17px);
-  line-height: 1.7;
-  margin: 0 auto;
-  text-shadow:
-    0 1px 5px #04070e,
-    0 0 14px #04070e;
-  text-wrap: balance;
-}
+.language,
 .sign-in {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
-  padding: 0 19px;
-  border-radius: 8px;
-  font-size: 14px;
+  border: none;
+  min-height: 38px;
+  border-radius: 9px;
+  font: inherit;
   font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
   text-decoration: none;
+}
+.language {
+  color: #d2e5f7;
+  background: transparent;
+  padding-inline: 10px;
+}
+.language:hover {
+  background: #ffffff1a;
+}
+.sign-in {
+  padding: 0 22px;
   color: #07342e;
-  background: #68ebdb;
+  background: #72eddb;
 }
 .sign-in:hover {
-  background: #92f6e7;
+  background: #9af8ea;
+}
+.hero {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding-block: 42px max(15vh, 80px);
+}
+.hero-content {
+  min-width: 0;
+  max-width: 56%;
+  margin-left: 4%;
+  text-shadow: 0 2px 14px #03122780;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(38px, 5.2vw, 84px);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: 0.035em;
+  text-wrap: balance;
+}
+h1:lang(en) {
+  letter-spacing: -0.03em;
+}
+.hero-sub {
+  margin: 22px 0 0;
+  color: #c9dff4;
+  font-size: clamp(16px, 1.5vw, 21px);
+  line-height: 1.65;
+  text-wrap: balance;
 }
 .hero-downloads {
-  margin-top: clamp(32px, 6vh, 54px);
+  margin-top: 34px;
+  text-shadow: none;
 }
 a:focus-visible,
 button:focus-visible {
-  outline: 2px solid #8fb9d6;
+  outline: 2px solid #9af8ea;
   outline-offset: 4px;
 }
-@media (max-width: 600px) {
-  .landing-nav {
-    padding: 14px 5%;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .landing-brand {
-    font-size: 15px;
+@media (max-aspect-ratio: 1/1) {
+  .landing::before {
+    top: 25%;
+    background: url('./auriga-night.webp') 80% 55% / cover no-repeat;
+    mask-image: linear-gradient(transparent, black 32%);
   }
   .hero {
-    padding-block: 24px 48px;
+    align-items: flex-start;
+    padding-block: 8vh 45vh;
+  }
+  .hero-content {
+    max-width: 100%;
+    margin: 0;
+  }
+  h1 {
+    font-size: clamp(36px, 10vw, 68px);
+  }
+  .hero-sub {
+    margin-top: 14px;
+  }
+  .hero-downloads {
+    margin-top: 24px;
+  }
+}
+@media (max-width: 600px) {
+  .landing-nav,
+  .hero {
+    width: 88%;
+  }
+  .landing-brand {
+    gap: 7px;
+    font-size: 16px;
+  }
+  nav {
+    gap: 4px;
+  }
+  .sign-in {
+    padding-inline: 16px;
+  }
+}
+@media (max-height: 490px) and (orientation: landscape) {
+  .landing-nav {
+    padding-block: 10px;
+  }
+  .hero {
+    padding-block: 16px 40px;
+  }
+  .hero-sub,
+  .hero-downloads {
+    margin-top: 16px;
   }
 }
 </style>
