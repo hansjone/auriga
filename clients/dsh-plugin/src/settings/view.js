@@ -59,6 +59,12 @@ const messages = {
       '更新地址尚未明确确认。请使用平台地址、IP 模式及地址确认参数重新安装 Desktop。',
     update: '更新',
     restartToUpdate: '立即重启并更新',
+    desktopRestarting:
+      '正在重启并安装更新。重新连接后会自动刷新版本。若工作台已关闭，请从托盘打开。',
+    desktopRejected: '未能发起重启。请在托盘中确认更新状态后再试。',
+    desktopConfirming: '重启请求的连接已中断，正在确认更新状态。请勿重复点击。',
+    desktopCheckTray:
+      '暂时无法确认更新结果。请查看系统托盘，必要时从那里重新打开工作台。',
     retryUpdate: '重试更新',
     preparingUpdate: '正在校验并预备更新…',
     waitingForFiles: '正在等待系统释放文件占用，最多等待 30 秒…',
@@ -320,6 +326,14 @@ const messages = {
       'The update address needs confirmation. Reinstall Desktop with the platform address, IP mode and address confirmation parameters.',
     update: 'Update',
     restartToUpdate: 'Restart to update',
+    desktopRestarting:
+      'Restarting to install the update. The version will refresh upon reconnection. If the workspace closes, open it from the tray.',
+    desktopRejected:
+      'Could not request a restart. Check the update in the system tray before retrying.',
+    desktopConfirming:
+      'The restart response was interrupted. Checking the update status. Please wait.',
+    desktopCheckTray:
+      'The update status is still unknown. Check the system tray and reopen the workspace from there if needed.',
     retryUpdate: 'Retry update',
     preparingUpdate: 'Verifying and preparing update…',
     waitingForFiles: 'Waiting for files to be released (up to 30 seconds)…',
@@ -543,7 +557,7 @@ const messages = {
   },
 };
 
-/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void,beginShellSignOut?:()=>()=>void,useLocalStatus?:(path:string,interval:number,enabled:boolean)=>[any,()=>Promise<any>,(value:any)=>void,string|undefined]}} ports */
+/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void,beginShellSignOut?:()=>()=>void,useDesktopUpdate?:(enabled:boolean)=>any,requestDesktopRestart?:(current:any)=>Promise<boolean>,useLocalStatus?:(path:string,interval:number,enabled:boolean)=>[any,()=>Promise<any>,(value:any)=>void,string|undefined]}} ports */
 export function createSettingsView(
   React,
   {
@@ -554,10 +568,13 @@ export function createSettingsView(
     subscribeIdentity,
     identityChanged,
     beginShellSignOut,
+    useDesktopUpdate,
+    requestDesktopRestart,
     useLocalStatus,
   },
 ) {
   const useStatus = useLocalStatus ?? (() => []);
+  const useDesktopStatus = useDesktopUpdate ?? (() => null);
   const h = React.createElement;
   const ui = createSettingsUI(React);
   const {
@@ -848,7 +865,7 @@ export function createSettingsView(
   async function call(
     /** @type {string} */ path,
     /** @type {any} */ body = undefined,
-    /** @type {{ timeoutMs?: number | null, csrf?: string, download?: boolean }} */ options = {},
+    /** @type {{ timeoutMs?: number | null, csrf?: string, rawResponse?: boolean }} */ options = {},
   ) {
     const response = await fetcher(localURL(path), {
       method: body === undefined ? 'GET' : 'POST',
@@ -889,7 +906,7 @@ export function createSettingsView(
             : reason || 'statusHttp:' + response.status,
       );
     }
-    if (options.download) return response;
+    if (options.rawResponse) return response;
     try {
       const value = await response.json();
       if (
@@ -904,9 +921,20 @@ export function createSettingsView(
               : undefined,
         );
       return value;
-    } catch {
+    } catch (error) {
+      // A body can be interrupted after a successful status line. Preserve
+      // transport failures while still reporting malformed JSON as invalid.
+      if (path === 'auriga/settings/state' && interruptedRead(error))
+        throw error;
       throw new Error('invalidState');
     }
+  }
+  function interruptedRead(/** @type {any} */ error) {
+    return (
+      error instanceof TypeError ||
+      error?.name === 'TimeoutError' ||
+      error?.name === 'AbortError'
+    );
   }
   function NetworkProxyView(
     /** @type {{t:typeof messages.zh,proxy:any,busy:boolean,onSave:(payload:any)=>Promise<boolean>,onReset:()=>Promise<boolean>,onTest:(url:string)=>Promise<any>}} */ {
@@ -1418,6 +1446,7 @@ export function createSettingsView(
         : typeof desktop.available === 'string'
           ? desktop.available
           : '';
+    const restartStatus = desktop.restartStatus;
     const downloading = !!desktop.downloading;
     const restartRequired = !!desktop.restartRequired;
     const preparing =
@@ -1463,7 +1492,7 @@ export function createSettingsView(
 
     /** @type {any} */
     let primaryAction = null;
-    if (!desktop.confirmationRequired) {
+    if (!desktop.confirmationRequired && !restartStatus) {
       if (restartRequired) {
         primaryAction =
           desktop.canRestart && onRestart
@@ -1551,26 +1580,41 @@ export function createSettingsView(
         },
         desktop.confirmationRequired &&
           h(SettingStatus, { tone: 'error' }, t.desktopConfirmationRequired),
-        desktop.required &&
+        restartStatus &&
+          h(
+            SettingStatus,
+            { tone: restartStatus === 'delayed' ? 'warn' : undefined },
+            restartStatus === 'accepted'
+              ? t.desktopRestarting
+              : restartStatus === 'uncertain'
+                ? t.desktopConfirming
+                : t.desktopCheckTray,
+          ),
+        !restartStatus &&
+          desktop.required &&
           h(SettingStatus, { tone: 'error' }, t.requiredUpdate),
-        checking &&
+        !restartStatus &&
+          checking &&
           h(StatusIndicator, {
             tone: 'processing',
             label: t.checkingUpdate,
           }),
-        upToDate &&
+        !restartStatus &&
+          upToDate &&
           h(StatusIndicator, {
             tone: 'success',
             label: t.upToDate,
           }),
-        hasUpdate &&
+        !restartStatus &&
+          hasUpdate &&
           h(StatusIndicator, {
             tone: 'warn',
             label: availableVersion
               ? `${t.updateAvailable} v${availableVersion}`
               : t.updateAvailable,
           }),
-        downloading &&
+        !restartStatus &&
+          downloading &&
           h(
             'div',
             { className: 'auriga-setting-progress', role: 'status' },
@@ -1602,7 +1646,8 @@ export function createSettingsView(
               value: desktop.downloadedBytes,
             }),
           ),
-        preparing &&
+        !restartStatus &&
+          preparing &&
           h(
             'div',
             { className: 'auriga-setting-progress', role: 'status' },
@@ -1615,10 +1660,14 @@ export function createSettingsView(
             }),
             h('progress', null),
           ),
-        desktop.phase === 'cancelled' &&
+        !restartStatus &&
+          desktop.phase === 'cancelled' &&
           h(StatusIndicator, { tone: 'idle', label: t.updatePaused }),
-        desktop.error && h(SettingStatus, { tone: 'error' }, t.updateFailed),
-        restartRequired &&
+        !restartStatus &&
+          desktop.error &&
+          h(SettingStatus, { tone: 'error' }, t.updateFailed),
+        !restartStatus &&
+          restartRequired &&
           h(StatusIndicator, {
             tone: 'success',
             label: desktop.pendingVersion
@@ -1626,7 +1675,9 @@ export function createSettingsView(
               : t.awaitingInstall,
           }),
         // Only after desktop-pending exists; available/downloading must not claim ready.
-        restartRequired && h(SettingStatus, null, t.updateRestart),
+        !restartStatus &&
+          restartRequired &&
+          h(SettingStatus, null, t.updateRestart),
       ),
       h(
         SettingsCard,
@@ -1693,6 +1744,21 @@ export function createSettingsView(
       [notice, setNotice] = React.useState(''),
       [fallbackStatusError, setStatusError] = React.useState('');
     const [settingsReadError, setSettingsReadError] = React.useState('');
+    const desktopUpdate = useDesktopStatus(!!state?.desktop);
+    const [localRestart, setLocalRestart] = React.useState(null);
+    const [settingsDenied, setSettingsDenied] = React.useState('');
+    const desktopDenied = desktopUpdate?.accessDenied || settingsDenied;
+    const deniedRef = useRef('');
+    deniedRef.current = desktopDenied;
+    const restartPosting = useRef(false);
+    const restartStatus =
+      desktopUpdate?.restartStatus || localRestart?.restartStatus;
+    const restartRef = useRef(null);
+    restartRef.current = desktopUpdate?.restartStatus
+      ? desktopUpdate
+      : localRestart;
+    const waitingForDesktop = !!(restartStatus || desktopUpdate?.accessDenied);
+    const previousWait = useRef(false);
     const [controlText, setControlText] = React.useState('');
     const [controlFile, setControlFile] = React.useState(
       /** @type {File|null} */ (null),
@@ -1737,6 +1803,25 @@ export function createSettingsView(
               t.unavailable);
     const isAdmissionDenial = (/** @type {any} */ error) =>
       ['auth', 'forbidden'].includes(error?.message);
+    React.useEffect(() => {
+      let live = true;
+      if (previousWait.current && !waitingForDesktop) {
+        // Refresh just the status. Do not overwrite draft form fields.
+        void readState(false, () => live).catch(() => {});
+      }
+      previousWait.current = waitingForDesktop;
+      return () => {
+        live = false;
+      };
+    }, [waitingForDesktop]);
+    React.useEffect(() => {
+      if (!localRestart || localRestart.restartStatus === 'delayed') return;
+      const timer = setTimeout(
+        () => setLocalRestart({ ...localRestart, restartStatus: 'delayed' }),
+        localRestart.restartStatus === 'accepted' ? 300000 : 30000,
+      );
+      return () => clearTimeout(timer);
+    }, [localRestart]);
     const [sharedAccount, refreshShell, , sharedError] = useStatus(
       'auriga/shell/status',
       4000,
@@ -1763,13 +1848,62 @@ export function createSettingsView(
       })
         .then((next) => {
           if (!current() || writeInFlightRef.current !== 0) return false;
+          const previous = restartRef.current;
+          if (!requestDesktopRestart && previous) {
+            // Standalone settings have no sidebar observer. A queue can
+            // disappear transiently while the old runtime is still applying it.
+            const desktop = next.desktop;
+            const changed =
+              desktop?.currentVersion &&
+              (previous.currentVersion
+                ? desktop.currentVersion !== previous.currentVersion
+                : desktop.currentVersion === previous.pendingVersion);
+            const relaunched =
+              previous.desktopRunId &&
+              desktop?.desktopRunId &&
+              previous.desktopRunId !== desktop.desktopRunId;
+            const failed =
+              desktop?.error &&
+              (relaunched ||
+                !previous.error ||
+                desktop.error !== previous.error ||
+                desktop.applyFailures > previous.applyFailures);
+            const idle =
+              !desktop?.busy &&
+              !desktop?.transferActive &&
+              !desktop?.downloading &&
+              !['installing', 'verifying'].includes(desktop?.phase);
+            if (
+              changed ||
+              failed ||
+              desktop?.confirmationRequired ||
+              (idle &&
+                (relaunched ||
+                  previous.restartStatus === 'delayed' ||
+                  (!previous.pendingVersion &&
+                    desktop?.restartRequired === false)))
+            )
+              setLocalRestart(null);
+            else next = { ...next, desktop: previous };
+          }
           setState(next);
+          setSettingsDenied('');
           setSettingsReadError('');
           if (setInitialAddress) setAddress(next.platformOrigin ?? '');
           return true;
         })
         .catch((error) => {
-          if (current()) setSettingsReadError(explain(error));
+          if (current()) {
+            if (isAdmissionDenial(error)) {
+              setSettingsDenied(error.message);
+              setLocalRestart(null);
+            }
+            setSettingsReadError(
+              restartRef.current && interruptedRead(error)
+                ? ''
+                : explain(error),
+            );
+          }
           throw error;
         });
       if (useLocalStatus) return settingsRead;
@@ -1909,7 +2043,7 @@ export function createSettingsView(
         const response = await call(
           'auriga/settings/diagnostics/export',
           {},
-          { download: true },
+          { rawResponse: true },
         );
         const bundleId = response.headers.get('x-auriga-bundle-id');
         const filename =
@@ -2209,7 +2343,7 @@ export function createSettingsView(
     const platformConnectionLabel = cloudStatusLabel;
     const showConsent =
       loggedIn && account?.capabilities?.consent === true && consent;
-    const showDesktop = !!state?.desktop;
+    const showDesktop = !!state?.desktop && !desktopDenied;
     const showProxy = !!state?.proxy;
     const showTeam = !hostedView;
     const cloudName =
@@ -2425,7 +2559,11 @@ export function createSettingsView(
     return h(
       SettingsLayout,
       {
-        notice: notice || copyNotice || settingsReadError || undefined,
+        notice: desktopDenied
+          ? desktopDenied === 'auth'
+            ? t.auth
+            : t.forbidden
+          : notice || copyNotice || settingsReadError || undefined,
         nav: h(SettingsNavigation, {
           label: t.navLabel,
           groups: navGroups,
@@ -2657,8 +2795,22 @@ export function createSettingsView(
           },
           h(DesktopUpdateView, {
             t,
-            desktop: state.desktop,
-            busy,
+            desktop: restartStatus
+              ? {
+                  ...state.desktop,
+                  ...localRestart,
+                  ...desktopUpdate,
+                  restartStatus,
+                }
+              : state.desktop.pendingVersion &&
+                  desktopUpdate?.runningVersion === state.desktop.pendingVersion
+                ? {
+                    ...desktopUpdate,
+                    currentVersion: desktopUpdate.runningVersion,
+                  }
+                : state.desktop,
+            busy:
+              busy || !!restartStatus || desktopUpdate?.action === 'restart',
             onCheck: () =>
               run(async () => {
                 await call('auriga/settings/desktop', { action: 'check' });
@@ -2675,8 +2827,46 @@ export function createSettingsView(
               }),
             onRestart: () =>
               run(async () => {
-                await call('auriga/settings/desktop', { action: 'restart' });
-                await readState();
+                if (
+                  deniedRef.current ||
+                  restartPosting.current ||
+                  restartRef.current
+                )
+                  return;
+                restartPosting.current = true;
+                try {
+                  if (requestDesktopRestart) {
+                    if (!(await requestDesktopRestart(state.desktop)))
+                      setNotice(t.desktopRejected);
+                    return;
+                  }
+                  // Standalone hosts use the regular settings poll. A 202
+                  // already acknowledges the request, even if the body is lost.
+                  const response = await call(
+                    'auriga/settings/desktop',
+                    { action: 'restart' },
+                    { rawResponse: true },
+                  );
+                  if (response.status === 202)
+                    setLocalRestart({
+                      ...state.desktop,
+                      restartStatus: 'accepted',
+                    });
+                  else setNotice(t.desktopRejected);
+                } catch (error) {
+                  if (error instanceof Error && isAdmissionDenial(error)) {
+                    ++stateSeqRef.current;
+                    setSettingsDenied(error.message);
+                    setLocalRestart(null);
+                  } else if (!requestDesktopRestart && interruptedRead(error))
+                    setLocalRestart({
+                      ...state.desktop,
+                      restartStatus: 'uncertain',
+                    });
+                  else throw error;
+                } finally {
+                  restartPosting.current = false;
+                }
               }),
             onCancel: () =>
               run(async () => {

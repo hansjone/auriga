@@ -12476,6 +12476,9 @@ window.__ModuleLoader__.load({
       updateDownloading: '下载中',
       updatePreparing: '准备中',
       updateRestart: '安装并重启',
+      updateRestarting: '正在重启',
+      updateConfirming: '正在确认',
+      updateCheckTray: '请查看托盘',
       updateReady: '待重启',
       updateReopen: '关闭并重新打开 Auriga DSH 以安装更新',
       updateFailed: '更新失败，点击重试',
@@ -12880,6 +12883,9 @@ window.__ModuleLoader__.load({
       updateDownloading: 'Downloading',
       updatePreparing: 'Preparing',
       updateRestart: 'Install and restart',
+      updateRestarting: 'Restarting',
+      updateConfirming: 'Checking restart',
+      updateCheckTray: 'Check the tray',
       updateReady: 'Restart pending',
       updateReopen: 'Close and reopen Auriga DSH to install the update',
       updateFailed: 'Update failed. Click to retry',
@@ -15956,6 +15962,16 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       subscribeIdentity,
                       identityChanged,
                       useLocalStatus,
+                      useDesktopUpdate,
+                      requestDesktopRestart: async (current) => {
+                        const accepted = await desktopAction(
+                          'restart',
+                          current,
+                        );
+                        if (desktopSnapshot?.accessDenied)
+                          throw new Error(desktopSnapshot.accessDenied);
+                        return accepted;
+                      },
                       beginShellSignOut,
                       navigate: (url) => window.location.assign(url),
                     }),
@@ -16022,12 +16038,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         };
         const desktopListeners = new Set();
         let desktopSnapshot = null;
-        let desktopPolling;
+        let desktopPolling, rescheduleDesktop, restartTimer;
         let desktopActionPending = false;
         const setDesktopSnapshot = (value) => {
           // The launcher observes this local-only updater even when Main has
           // never mounted. Warm native reads once, never the cloud catalogue.
-          const firstDesktop = !desktopSnapshot && value;
+          const firstDesktop =
+            (!desktopSnapshot || desktopSnapshot.accessDenied) &&
+            value &&
+            !value.accessDenied;
           desktopSnapshot = value;
           if (firstDesktop && !value.required) void readNativeInventory();
           for (const listener of desktopListeners) listener(value);
@@ -16049,6 +16068,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 }
               : {}),
           });
+          // Both controls must drop stale actions after a definite denial.
+          // Only an authenticated status read may enable them again.
+          if ([401, 403].includes(response.status))
+            return {
+              accessDenied: response.status === 401 ? 'auth' : 'forbidden',
+            };
+          if (action === 'restart') return response.status === 202;
           if (!response.ok) throw failure();
           const result = await response.json();
           if (action) return result;
@@ -16057,75 +16083,192 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           if (runningVersion) return { ...result.desktop, runningVersion };
           return result.desktop;
         };
-        const desktopAction = async (action) => {
-          if (desktopActionPending || disposed) return;
-          desktopActionPending = true;
-          setDesktopSnapshot({ ...desktopSnapshot, action });
-          try {
-            const value = await readDesktopUpdate(action);
-            if (!disposed)
-              setDesktopSnapshot({
-                ...value,
-                runningVersion: desktopSnapshot?.runningVersion,
-              });
-          } catch {
-            if (!disposed)
+        // A 202 acknowledges the request only. Hold both controls on the
+        // same snapshot until a read from the relaunched workspace settles it.
+        // Never repeat the POST or try a different origin after a disconnect.
+        const watchRestart = (accepted) => {
+          clearTimer(restartTimer);
+          setDesktopSnapshot({
+            ...desktopSnapshot,
+            action: 'restart',
+            restartStatus: accepted ? 'accepted' : 'uncertain',
+          });
+          restartTimer = later(
+            () => {
+              if (disposed || !desktopSnapshot?.restartStatus) return;
               setDesktopSnapshot({
                 ...desktopSnapshot,
-                action: undefined,
-                error: 'updateFailed',
+                restartStatus: 'delayed',
               });
+            },
+            accepted ? 300000 : 30000,
+          );
+        };
+        const desktopAction = async (action, current) => {
+          if (
+            desktopActionPending ||
+            desktopSnapshot?.accessDenied ||
+            desktopSnapshot?.restartStatus ||
+            disposed
+          )
+            return false;
+          const restart = action === 'restart';
+          desktopActionPending = true;
+          // Settings can see a queued version before the next sidebar poll.
+          const snapshot = current
+            ? {
+                ...current,
+                runningVersion:
+                  current.currentVersion ?? desktopSnapshot?.runningVersion,
+              }
+            : desktopSnapshot;
+          setDesktopSnapshot({ ...snapshot, action });
+          const controller = new AbortController();
+          controllers.add(controller);
+          const timeout = restart
+            ? later(() => controller.abort(), 15000)
+            : undefined;
+          try {
+            const value = await readDesktopUpdate(action, controller.signal);
+            if (disposed) return false;
+            if (value?.accessDenied) {
+              setDesktopSnapshot(value);
+              return false;
+            }
+            if (restart) {
+              if (value) watchRestart(true);
+              else
+                setDesktopSnapshot({
+                  ...desktopSnapshot,
+                  action: undefined,
+                  error: 'updateFailed',
+                });
+              return value;
+            }
+            setDesktopSnapshot({
+              ...value,
+              runningVersion: desktopSnapshot?.runningVersion,
+            });
+            return true;
+          } catch {
+            if (disposed) return false;
+            if (restart) {
+              // Losing the response before headers arrived is ambiguous.
+              watchRestart(false);
+              return true;
+            }
+            setDesktopSnapshot({
+              ...desktopSnapshot,
+              action: undefined,
+              error: 'updateFailed',
+            });
+            return false;
           } finally {
+            clearTimer(timeout);
+            controllers.delete(controller);
             desktopActionPending = false;
+            if (restart && !disposed) rescheduleDesktop?.();
           }
         };
-        function useDesktopUpdate() {
+        function useDesktopUpdate(enabled = true) {
           const [desktop, setDesktop] = React.useState(desktopSnapshot);
           React.useEffect(() => {
+            if (!enabled) return;
             desktopListeners.add(setDesktop);
             setDesktop(desktopSnapshot);
             if (!desktopPolling) {
-              const controller = new AbortController();
-              let updating = false;
+              let lastRequest;
+              let stopped = false,
+                updating = false;
               const refresh = async () => {
-                if (updating || desktopActionPending || disposed) return;
+                if (stopped || updating || desktopActionPending || disposed)
+                  return;
                 const previous = desktopSnapshot;
                 updating = true;
+                const request = new AbortController();
+                lastRequest = request;
+                const timeout = later(() => request.abort(), 10000);
                 try {
                   const value = await readDesktopUpdate(
                     undefined,
-                    controller.signal,
+                    request.signal,
                   );
                   if (
-                    !controller.signal.aborted &&
+                    !request.signal.aborted &&
                     !disposed &&
                     previous === desktopSnapshot
-                  )
+                  ) {
+                    if (previous?.restartStatus) {
+                      const changed =
+                        value?.runningVersion &&
+                        (previous.runningVersion
+                          ? value.runningVersion !== previous.runningVersion
+                          : value.runningVersion === previous.pendingVersion);
+                      const relaunched =
+                        previous.desktopRunId &&
+                        value?.desktopRunId &&
+                        previous.desktopRunId !== value.desktopRunId;
+                      const failed =
+                        value?.error &&
+                        (relaunched ||
+                          !previous.error ||
+                          value.error !== previous.error ||
+                          value.applyFailures > previous.applyFailures);
+                      const idle =
+                        !value?.busy &&
+                        !value?.transferActive &&
+                        !value?.downloading &&
+                        !['installing', 'verifying'].includes(value?.phase);
+                      const settled =
+                        idle &&
+                        (relaunched ||
+                          previous.restartStatus === 'delayed' ||
+                          (!previous.pendingVersion &&
+                            value?.restartRequired === false));
+                      if (
+                        value !== null &&
+                        !value?.accessDenied &&
+                        !failed &&
+                        !value?.confirmationRequired &&
+                        !changed &&
+                        !settled
+                      )
+                        return;
+                      clearTimer(restartTimer);
+                    }
                     setDesktopSnapshot(value);
+                  }
                 } catch {
                   // Keep the last display on transient failures.
                 } finally {
+                  clearTimer(timeout);
                   updating = false;
                 }
               };
               let timer;
               const nextDelay = () =>
-                desktopSnapshot?.downloading ||
-                desktopSnapshot?.transferActive ||
-                desktopSnapshot?.busy ||
-                desktopSnapshot?.action
-                  ? 1000
-                  : 15000;
+                desktopSnapshot?.restartStatus === 'delayed'
+                  ? 15000
+                  : desktopSnapshot?.downloading ||
+                      desktopSnapshot?.transferActive ||
+                      desktopSnapshot?.busy ||
+                      desktopSnapshot?.action
+                    ? 1000
+                    : 15000;
               const schedule = () => {
-                if (controller.signal.aborted || disposed) return;
+                if (stopped || disposed) return;
+                clearTimeout(timer);
                 timer = setTimeout(async () => {
                   await refresh();
                   schedule();
                 }, nextDelay());
               };
+              rescheduleDesktop = schedule;
               void refresh().finally(schedule);
               desktopPolling = () => {
-                controller.abort();
+                rescheduleDesktop = undefined;
+                stopped = true;
+                lastRequest?.abort();
                 clearTimeout(timer);
               };
             }
@@ -16136,8 +16279,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 desktopPolling = undefined;
               }
             };
-          }, []);
-          return desktop;
+          }, [enabled]);
+          return enabled ? desktop : null;
         }
         const identityListeners = new Set();
         const subscribeIdentity = (listener) => {
@@ -19671,7 +19814,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
         }
         function Main({ renderSlot } = {}) {
-          const desktop = useDesktopUpdate();
+          const updateStatus = useDesktopUpdate();
+          const desktop = updateStatus?.accessDenied ? null : updateStatus;
           const host = useHostState();
           const [phase, retry] = useBootstrap(true);
           const [authRequired, setAuthRequired] = React.useState(false);
@@ -22693,7 +22837,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
         }
         function desktopUpdateControl(desktop, wide) {
-          if (desktop && !desktop.confirmationRequired) {
+          if (
+            desktop &&
+            !desktop.accessDenied &&
+            !desktop.confirmationRequired
+          ) {
             const downloading =
               desktop.downloading ||
               (desktop.transferActive && desktop.phase === 'downloading');
@@ -22705,19 +22853,25 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             const ready = desktop.restartRequired;
             const failed = !!desktop.error;
             const label = t(
-              downloading
-                ? 'updateDownloading'
-                : working
-                  ? 'updatePreparing'
-                  : failed && (!ready || desktop.canRestart)
-                    ? 'updateRetry'
-                    : ready
-                      ? desktop.canRestart
-                        ? 'updateRestart'
-                        : 'updateReady'
-                      : desktop.required
-                        ? 'updateRequired'
-                        : 'updateAvailable',
+              desktop.restartStatus === 'accepted'
+                ? 'updateRestarting'
+                : desktop.restartStatus === 'uncertain'
+                  ? 'updateConfirming'
+                  : desktop.restartStatus === 'delayed'
+                    ? 'updateCheckTray'
+                    : downloading
+                      ? 'updateDownloading'
+                      : working
+                        ? 'updatePreparing'
+                        : failed && (!ready || desktop.canRestart)
+                          ? 'updateRetry'
+                          : ready
+                            ? desktop.canRestart
+                              ? 'updateRestart'
+                              : 'updateReady'
+                            : desktop.required
+                              ? 'updateRequired'
+                              : 'updateAvailable',
             );
             if (
               working ||
@@ -22777,22 +22931,24 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   'aria-label': label,
                   ...(action
                     ? { type: 'button', onClick: () => desktopAction(action) }
-                    : working
+                    : working && !desktop.restartStatus
                       ? { role: 'progressbar', 'aria-valuenow': percentage }
                       : { role: 'status' }),
                 },
-                working
-                  ? (wide || percentage === undefined) &&
+                desktop.restartStatus === 'delayed'
+                  ? h('span', { 'aria-hidden': true }, '!')
+                  : working
+                    ? (wide || percentage === undefined) &&
                       h('span', {
                         className: 'auriga-sidebar-update-spinner',
                         'aria-hidden': true,
                       })
-                  : IconDownloadOutlineMedium
-                    ? h(IconDownloadOutlineMedium, {
-                        size: 14,
-                        'aria-hidden': true,
-                      })
-                    : h('span', { 'aria-hidden': true }, '↓'),
+                    : IconDownloadOutlineMedium
+                      ? h(IconDownloadOutlineMedium, {
+                          size: 14,
+                          'aria-hidden': true,
+                        })
+                      : h('span', { 'aria-hidden': true }, '↓'),
                 (percentage !== undefined || wide) &&
                   h(
                     'span',
@@ -22899,6 +23055,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         const dispose = () => {
           if (disposed) return;
           disposed = true;
+          desktopPolling?.();
           destroyPanelState();
           panelElement?.remove();
           panelElement = readyBoot = undefined;
