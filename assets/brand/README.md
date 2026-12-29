@@ -1,14 +1,18 @@
 # Auriga DSH 品牌资源
 
-16B-1C 青碧版以莫比乌斯带的翻转表现字母 A，深蓝底、白色主带和青碧渐变。无外部素材或字体下载。
+E2.1「驭风」使用透明底马首。浅色区域显示纯黑，深色区域显示纯白。标志不带底板、描边或渐变。页面按标志所在区域的背景取色，浏览器标签按浏览器的配色偏好取色。保留产品名 Auriga DSH。
 
-- `auriga-dsh-wordmark.svg`：横版主标（深色背景适用），文字采用 Segoe UI / Arial 回退。
-- `auriga-dsh-icon.svg`：方形主标，1080 × 1080 画布，作为图形源文件。
-- `favicon.svg`、`favicon-32.png`、`apple-touch-icon.png`（180 × 180）：浏览器图标。
-- `auriga-dsh.ico`：Windows 图标，包含 16、20、24、28、32、40、48、64、128、256 像素十帧（覆盖 Windows 100%–300% DPI 托盘与窗口尺寸；16–128 为 32 位 BGRA DIB，256 为 32 位 PNG）。
+- `auriga-dsh-icon.svg` 是标准母版，`auriga-dsh-small.svg` 是 24 像素及以下的光学校正版。两者均为 240 × 240 透明画布。
+- `auriga-dsh-wordmark.svg` 是横版组合，沿用 Segoe UI / Arial 字标。
+- `favicon.svg` 内含暗色媒体查询，浏览器还可按 HTML 中的媒体条件选用白色 SVG、32 像素 PNG 和 180 像素触控图标。门户和管理台保留相同的 `public/brand/` 副本。更换母版时同步更新入口 HTML 的缓存版本。
+- `auriga-dsh.ico` 和 `auriga-dsh-white.ico` 各有 16、20、24、28、32、40、48、64、128 和 256 像素十帧。前九帧使用 32 位 BGRA DIB，256 像素使用 PNG。只支持固定图标的可执行文件默认使用黑标。
+- `auriga-dsh.png` 和 `auriga-dsh-white.png` 是 Linux 桌面使用的 256 像素图标。
 
-门户与管理台的 `public/brand/` 保存浏览器资源副本；共用 Vue 标志是 `web/shared/src/BrandMark.vue`，修改标志时须同步。容器构建会包含 public 资源。
+修改母版后运行以下命令，同步浏览器资源、Vue 组件、原生登录、插件和桌面资源。
 
-PNG / ICO 由同一 SVG 经 Edge 无头渲染生成：运行 `node assets/brand/generate.mjs`。需要本机 Edge 及 `playwright@1.56.1` 工具；后者不进入项目运行依赖。若工具安装在仓库外，可将环境变量 `AURIGA_PLAYWRIGHT_MODULE` 设置为其 `index.mjs` 的绝对 file URL。脚本同步横标、两个 public/brand 目录、原生登录页和插件内嵌图标。随后运行 `node clients/dsh-plugin/scripts/build-browser.mjs` 同步浏览器入口。
+```sh
+node assets/brand/generate.mjs
+node clients/dsh-plugin/scripts/build-browser.mjs
+```
 
-截图等过程证据存放在主控本地 runs 目录，不进入仓库。
+生成器使用本机 Edge 和仓库运行依赖之外的 `playwright@1.56.1`。如果安装在仓库外，将 `AURIGA_PLAYWRIGHT_MODULE` 设为其 `index.mjs` 的绝对 file URL。生成不依赖外部素材或字体下载。

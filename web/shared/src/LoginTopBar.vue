@@ -42,6 +42,7 @@ function back() {
 </template>
 <style scoped>
 .auriga-login-topbar {
+  --auriga-mark-color: #fff;
   position: fixed;
   inset: 0 0 auto;
   z-index: 10;

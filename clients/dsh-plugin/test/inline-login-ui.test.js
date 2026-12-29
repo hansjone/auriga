@@ -10,6 +10,7 @@ import vm from 'node:vm';
 import { webcrypto, createHash } from 'node:crypto';
 import * as overviewModule from '../src/shell/overview.js';
 import * as settingsModule from '../src/settings/ui.js';
+import { createSettingsIcons } from '../src/settings/icons.js';
 import * as mailModule from '../src/shell/mail.js';
 import { setImmediate } from 'node:timers';
 import { JSDOM } from 'jsdom';
@@ -2836,9 +2837,38 @@ test('conversation hero brand mark reuses the Auriga BrandMark', async () => {
     assert.equal(mark.type, 'svg');
     assert.equal(mark.props.width, 34);
     assert.equal(mark.props.height, 34);
-    assert.equal(mark.props.viewBox, '0 0 64 64');
+    assert.equal(mark.props.viewBox, '0 0 240 240');
     assert.match(mark.props.className, /\bauriga-brand-mark\b/);
     assert.match(mark.props.className, /\bfish\b/);
+    const icons = createSettingsIcons((type, props, ...children) => ({
+      type,
+      props,
+      children,
+    }));
+    for (const [size, name] of [
+      [24, 'small'],
+      [34, 'icon'],
+    ]) {
+      const source = await readFile(
+        new URL(
+          `../../../assets/brand/auriga-dsh-${name}.svg`,
+          import.meta.url,
+        ),
+        'utf8',
+      );
+      for (const logo of [
+        f.renderHeroBrandMark({ size }),
+        icons.AurigaMark({ size }),
+      ]) {
+        assert.match(logo.props.className, /\bauriga-brand-mark\b/);
+        assert.equal(logo.children.length, 1);
+        const path = logo.children[0];
+        assert.equal(path.type, 'path');
+        assert.equal(path.props.fill, 'var(--auriga-mark-color, #000)');
+        assert.ok(source.includes(`d="${path.props.d}"`));
+        assert.ok(source.includes(`transform="${path.props.transform}"`));
+      }
+    }
   } finally {
     f.close();
   }

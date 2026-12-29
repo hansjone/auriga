@@ -258,6 +258,7 @@ async function logout() {
 
 <style scoped>
 .shell {
+  --auriga-mark-color: #fff;
   position: relative;
   isolation: isolate;
   min-height: 100vh;
@@ -275,6 +276,7 @@ async function logout() {
   --portal-action-text: #07342e;
 }
 .shell.light {
+  --auriga-mark-color: #000;
   background: #f4f7fa;
   --auriga-text: #132b40;
   --auriga-muted: #50667b;

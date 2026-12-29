@@ -1,6 +1,7 @@
 /* Phase 01 shell + 01.1 visual polish. */
 .admin-shell {
   /* Light theme — neutral gray canvas (not blue-cast). */
+  --auriga-mark-color: #000;
   --auriga-bg: #f3f4f6;
   --auriga-surface: #ffffff;
   --auriga-surface-hover: #eef0f3;
@@ -58,6 +59,7 @@
   transition: grid-template-columns 180ms ease;
 }
 .admin-shell[data-admin-theme='dark'] {
+  --auriga-mark-color: #fff;
   --auriga-bg: #0d1117;
   --auriga-surface: #161c24;
   --auriga-surface-hover: #1d2530;
@@ -169,7 +171,6 @@
   overflow: hidden;
 }
 .admin-brand .auriga-mark {
-  color: var(--auriga-accent);
   flex-shrink: 0;
   width: 30px;
   height: 30px;

@@ -276,7 +276,9 @@ test('the browser tab uses the Auriga name and icon while following the active s
       new URL('../../../assets/brand/favicon.svg', import.meta.url),
       'utf8',
     ).trim();
-    assert.match(svg, /<svg [^>]*viewBox="88 89 1080 1080"/);
+    assert.match(svg, /<svg [^>]*viewBox="0 0 240 240"/);
+    assert.match(svg, /prefers-color-scheme:dark/);
+    assert.doesNotMatch(svg, /<rect|Gradient|<image/);
     assert.equal(svg, officialIcon);
 
     document.title = 'Resource market review — DeepSeek Harness';
