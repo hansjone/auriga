@@ -364,6 +364,87 @@ export function versionDir(root, id) {
   return join(root, 'versions', id);
 }
 
+const windowsCuaLog =
+  'upstream/app/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.log';
+
+// Only stopped, previously installed versions may have a runtime log beside
+// the native helper. Keep incoming packages and live pre-staging strict.
+function verifyStoppedVersion(root, id, state, replacement = null) {
+  const dir = versionDir(root, id);
+  try {
+    return verifyPackage(dir);
+  } catch (failure) {
+    const log = join(dir, windowsCuaLog);
+    if (
+      !state ||
+      (id !== state.current && id !== state.previous) ||
+      !existsSync(log)
+    ) {
+      if (replacement) return null;
+      throw failure;
+    }
+    if (!/^[0-9][a-zA-Z0-9.+-]*$/.test(id)) throw failure;
+    const base = realpathSync.native(root);
+    const archive = dir + '.runtime-logs';
+    for (const file of [log, archive]) {
+      assertLocalPath(file);
+      const relativePath = relative(root, file);
+      if (
+        existsSync(file) &&
+        norm(realpathSync.native(file)) !== norm(join(base, relativePath))
+      )
+        throw failure;
+    }
+    const info = lstatSync(log);
+    if (!info.isFile() || info.nlink !== 1) throw failure;
+    let manifest;
+    let replaceDamaged = false;
+    try {
+      manifest = verifyPackageManifest(dir);
+    } catch (error) {
+      if (!replacement) throw error;
+      // Only a known replacement of the same version can repair a broken
+      // manifest. Never reuse that installed directory, even after moving the log.
+      manifest = replacement;
+      replaceDamaged = true;
+    }
+    if (
+      manifest.id !== id ||
+      manifest.target !== 'win-x64' ||
+      manifest.files.some((item) => item.path === windowsCuaLog)
+    )
+      throw failure;
+    const created = mkdirSync(archive, { recursive: true }) !== undefined;
+    assertLocalPath(archive);
+    if (
+      norm(realpathSync.native(archive)) !==
+      norm(join(base, relative(root, archive)))
+    )
+      throw failure;
+    const saved = join(archive, 'dsh-cua-windows-' + randomUUID() + '.log');
+    let moved = false;
+    try {
+      renameWithRetry(log, saved);
+      moved = true;
+      if (replaceDamaged) return null;
+      // No file or extension is excluded from the manifest check.
+      return verifyPackage(dir);
+    } catch (error) {
+      // A reinstall can still stage a clean copy of a damaged version.
+      // Only the failed installed tree is replaced. Rollback has no such copy.
+      if (moved && replacement) return null;
+      cleanupAfterFailure(error, 'restore Windows CUA log', () => {
+        if (moved) {
+          if (existsSync(log)) throw new Error('Runtime log was recreated');
+          renameWithRetry(saved, log);
+        }
+        if (created) removeEmptyDirSafe(archive);
+      });
+      throw error;
+    }
+  }
+}
+
 export function readState(root) {
   const file = join(root, 'install.json');
   return existsSync(file) ? readJson(file) : null;
@@ -1333,6 +1414,9 @@ function finish(root) {
   try {
     const state = readState(root);
     const keep = new Set([state.current, state.previous].filter(Boolean));
+    for (const id of [state.current, state.previous]) {
+      if (id) keep.add(id + '.runtime-logs');
+    }
     const preparedFile = join(root, 'desktop-pending', 'prepared.json');
     if (existsSync(preparedFile)) {
       try {
@@ -2149,9 +2233,7 @@ function installStopped({
         preverifiedManifest &&
         preverifiedManifest.id === id
       )) {
-        try {
-          verifyPackage(target);
-        } catch {
+        if (!verifyStoppedVersion(root, id, state, manifest)) {
           rmWithRetry(target, { recursive: true, force: true });
           fresh = true;
         }
@@ -2303,7 +2385,7 @@ function rollbackStopped({
   const dir = versionDir(root, state.previous);
   if (!existsSync(dir))
     throw new Error(`previous version missing: ${state.previous}`);
-  const rollbackManifest = verifyPackage(dir);
+  const rollbackManifest = verifyStoppedVersion(root, state.previous, state);
   assertProxyCompatible(rollbackManifest, state.dataHome);
   const currentTrust = boundSiteTrust(root, versionDir(root, state.current));
   if (

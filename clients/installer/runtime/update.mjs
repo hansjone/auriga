@@ -1224,6 +1224,10 @@ export function createUpdater({
         let preparedMeta = null;
         const canPrestage =
           defer &&
+          // Pre-staging may replace an invalid target. Leave both registered
+          // versions intact until the stopped installer can preserve their logs.
+          body.packageId !== state.current &&
+          body.packageId !== state.previous &&
           extract === extractArchive &&
           (isZipSetupArchive(archive) || isGzipDesktopPackage(archive));
         if (canPrestage) {

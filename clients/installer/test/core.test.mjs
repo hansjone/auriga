@@ -684,6 +684,177 @@ test('explicit offline proxy reset restores defaults only in the selected instal
   assert.equal(store.snapshot().source, 'builtin');
 });
 
+const cuaLog =
+  'upstream/app/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.log';
+
+function installedWithLog(f) {
+  const { id } = put(f, { name: 'a', isolated: true });
+  const dir = join(f.root, 'versions', id);
+  const log = join(dir, cuaLog);
+  mkdirSync(dirname(log), { recursive: true });
+  writeFileSync(log, 'runtime log A');
+  return { id, dir, log, archive: dir + '.runtime-logs' };
+}
+
+test('Windows runtime log is retained outside the verified version on rollback', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  assert.throws(() => verifyPackage(a.dir), /distributed files differ/);
+  const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, a.id);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.equal(existsSync(a.log), false);
+  const archived = () =>
+    readdirSync(a.archive)
+      .map((x) => text(join(a.archive, x)))
+      .sort();
+  assert.deepEqual(archived(), ['runtime log A']);
+  mkdirSync(dirname(a.log), { recursive: true });
+  writeFileSync(a.log, 'runtime log B');
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, b.id);
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, a.id);
+  assert.deepEqual(archived(), ['runtime log A', 'runtime log B']);
+  put(f, { name: 'c', pluginVersion: '1.2.0', isolated: true });
+  assert.equal(existsSync(a.archive), true);
+  put(f, { name: 'd', pluginVersion: '1.3.0', isolated: true });
+  assert.equal(existsSync(a.archive), false);
+});
+
+test('Windows runtime log no longer forces replacement of an identical installed version', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const result = put(f, { name: 'a', isolated: true });
+  assert.equal(result.id, a.id);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.equal(existsSync(a.log), false);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+});
+
+test('Windows runtime log is kept when a clean reinstall repairs other damage', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const signed = join(
+    a.dir,
+    'upstream/app/node_modules/@deepseek-ai/dsh/index.js',
+  );
+  const original = text(signed);
+  writeFileSync(signed, 'damaged');
+  assert.equal(put(f, { name: 'a', isolated: true }).id, a.id);
+  assert.equal(text(signed), original);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+});
+
+test('Windows runtime log survives a reinstall when the installed manifest is unreadable', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  writeFileSync(join(a.dir, 'manifest.json'), '{');
+  assert.equal(put(f, { name: 'a', isolated: true }).id, a.id);
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+});
+
+test('Windows runtime log stays in place when rollback cannot read the old manifest', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+  writeFileSync(join(a.dir, 'manifest.json'), '{');
+  assert.throws(
+    () => rollback({ root: f.root, smoke: noSmoke }),
+    /manifest.json is not valid JSON/,
+  );
+  assert.equal(readState(f.root).current, b.id);
+  assert.equal(text(a.log), 'runtime log A');
+  assert.equal(existsSync(a.archive), false);
+});
+
+test('Windows runtime log is retained for diagnosis if the rollback smoke check fails', (t) => {
+  const f = fixture(t);
+  const a = installedWithLog(f);
+  const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+  assert.throws(
+    () =>
+      rollback({
+        root: f.root,
+        smoke() {
+          throw new Error('smoke interrupted');
+        },
+      }),
+    /smoke interrupted/,
+  );
+  assert.equal(readState(f.root).current, b.id);
+  assert.deepEqual(
+    readdirSync(a.archive).map((n) => text(join(a.archive, n))),
+    ['runtime log A'],
+  );
+  assert.equal(verifyPackage(a.dir).id, a.id);
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, a.id);
+});
+
+for (const failure of [
+  'unexpected sibling',
+  'changed dependency',
+  'hard link',
+  'archive is a link',
+]) {
+  test(
+    'Windows runtime log cannot mask ' + failure + ' during rollback',
+    (t) => {
+      const f = fixture(t);
+      const a = installedWithLog(f);
+      const b = put(f, { name: 'b', pluginVersion: '1.1.0', isolated: true });
+      const outside = join(f.base, 'unrelated');
+      mkdirSync(outside);
+      if (failure === 'unexpected sibling')
+        writeFileSync(a.log + '.1', 'unexpected');
+      if (failure === 'changed dependency')
+        writeFileSync(
+          join(a.dir, 'upstream/app/node_modules/@deepseek-ai/dsh/index.js'),
+          'changed',
+        );
+      if (failure === 'hard link') fs.linkSync(a.log, join(outside, 'linked'));
+      if (failure === 'archive is a link')
+        fs.symlinkSync(outside, a.archive, 'junction');
+      const files = readdirSync(outside);
+      assert.throws(() => rollback({ root: f.root, smoke: noSmoke }));
+      assert.equal(readState(f.root).current, b.id);
+      assert.equal(text(a.log), 'runtime log A');
+      assert.deepEqual(readdirSync(outside), files);
+      if (failure !== 'archive is a link')
+        assert.equal(existsSync(a.archive), false);
+    },
+  );
+}
+
+test('Windows runtime log is rejected in a fresh package', (t) => {
+  const f = fixture(t);
+  const { dir } = buildPayload(f.base, { name: 'a', isolated: true });
+  const file = join(dir, cuaLog);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, 'not a runtime file');
+  assert.throws(
+    () =>
+      install({
+        payload: dir,
+        root: f.root,
+        dataHome: f.dataHome,
+        smoke: noSmoke,
+      }),
+    /distributed files differ/,
+  );
+  assert.equal(text(file), 'not a runtime file');
+  assert.equal(readState(f.root), null);
+});
+
 test('rollback restores previous version, plugin files and launchers', (t) => {
   const f = fixture(t);
   const a = installA(f);
