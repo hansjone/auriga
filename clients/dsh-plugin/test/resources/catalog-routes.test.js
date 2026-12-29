@@ -3,10 +3,25 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { catalogRoutes, catalogService } from './broker-fixture.js';
 import { createResourceHandler } from './broker-fixture.js';
-import { catalogFixture } from './catalog-fixture.js';
+import { catalogFixture as createFixture } from './catalog-fixture.js';
 import { createPrivateSkills } from '../../src/resources/private-skills.js';
 import { parseStrictJson } from '../../src/resources/json.js';
 import { resourceHost } from '../../src/resources/host.js';
+
+// Routes and native observation can also resolve paths from the environment.
+function catalogFixture(t, ...args) {
+  const fixture = createFixture(t, ...args);
+  for (const key of ['DSH_HOME', 'DSH_PROFILE_DIR']) {
+    const original = process.env[key];
+    process.env[key] = fixture.home;
+    t.after(() => {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    });
+  }
+  return fixture;
+}
+
 function response() {
   return {
     status: 0,
@@ -326,12 +341,6 @@ test('portal diagnostics do not expect a desktop guardian or resource keys', asy
 
 test('portal private edits stay in the member home and require its current worker', async (t) => {
   const f = catalogFixture(t);
-  const original = process.env.DSH_HOME;
-  process.env.DSH_HOME = f.home;
-  t.after(() => {
-    if (original === undefined) delete process.env.DSH_HOME;
-    else process.env.DSH_HOME = original;
-  });
   const name = 'personal-note';
   const source =
     '---\nname: personal-note\ndescription: "My note"\n---\nFirst\n';
