@@ -9,8 +9,24 @@ import { requireValid } from './schema.mjs';
 import { HostChannel } from './host.mjs';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
+import { clearTimeout, setTimeout } from 'node:timers';
 import { startUnixIpc, connectUnixIpc } from './linux/ipc-server.mjs';
+
+// Keep the deadline active until the helper responds or closes. A losing
+// timer in Promise.race would otherwise keep the launcher alive on exit.
+async function waitForHelper(reply, message) {
+  let timer;
+  try {
+    await Promise.race([
+      reply,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), 5000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Windows helper authenticates SID, local pipe, process ancestry and capability.
  * Linux uses an in-process Unix socket with capability + controlled-pid checks. */
@@ -205,12 +221,7 @@ export async function startIpc({
   });
   send({ capability });
   try {
-    await Promise.race([
-      ready,
-      delay(5000).then(() => {
-        throw new Error('shell IPC timeout');
-      }),
-    ]);
+    await waitForHelper(ready, 'shell IPC timeout');
   } catch (error) {
     child.kill();
     throw error;
@@ -232,12 +243,7 @@ export async function startIpc({
     group.add(waiter);
     if (shouldSend) send({ register: dsh.pid });
     try {
-      await Promise.race([
-        registered,
-        delay(5000).then(() => {
-          throw new Error('controlled child registration timeout');
-        }),
-      ]);
+      await waitForHelper(registered, 'controlled child registration timeout');
     } finally {
       const current = waiters.get(dsh.pid);
       if (current) {

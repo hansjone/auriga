@@ -4,6 +4,9 @@ if (process.channel) {
   const onMessage = (message) => {
     if (message?.aurigaDesktop !== 'stop') return;
     process.off('message', onMessage);
+    // The launcher no longer answers control requests once it requests a stop.
+    // Wake pending callers and prevent new ones from waiting through disposal.
+    if (process.connected) process.disconnect();
     const shutdown = () => {
       if (!process.listenerCount('SIGTERM')) return false;
       process.emit('SIGTERM');
