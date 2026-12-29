@@ -1232,11 +1232,7 @@ onBeforeUnmount(() => {
       {{ error }}
     </p>
 
-    <p
-      v-if="pack && !versionsLoading && versionMismatch"
-      class="org-notice"
-      role="status"
-    >
+    <p v-if="pack && versionMismatch" class="org-notice" role="status">
       {{ t('linkedVersionMismatch') }}
     </p>
     <template v-if="pack && !selected && !versionsLoading">
