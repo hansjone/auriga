@@ -22,7 +22,7 @@ import {
   desktopPnpmLayout,
   hasLegacyDesktopCore,
   isMarketTarballSpec,
-  onlyLegacyCoreLocked,
+  pruneLegacyCoreLock,
   resolveDesktopPnpmArgs,
 } from '../runtime/desktop-pnpm-layout.mjs';
 
@@ -71,7 +71,7 @@ test('only an owned legacy seed is a candidate for retirement', (t) => {
     assert.equal(matches(other), false);
 });
 
-test('a lock is disposable only when it pins the retired core alone', () => {
+test('legacy locks require known v9 graph shapes and matching declarations', () => {
   const specifier = 'file:./.auriga/auriga-dsh.tgz';
   const version = 'file:.auriga/auriga-dsh.tgz';
   const key = 'auriga-dsh@' + version;
@@ -84,7 +84,7 @@ test('a lock is disposable only when it pins the retired core alone', () => {
     packages: { [key]: { resolution: { tarball: version } } },
     snapshots: { [key]: {} },
   };
-  assert.ok(onlyLegacyCoreLocked(seed, lock));
+  assert.ok(pruneLegacyCoreLock(seed, lock));
   for (const extra of [
     { dependencies: { ...seed.dependencies, user: '1.0.0' } },
     { optionalDependencies: { other: '2' } },
@@ -93,13 +93,15 @@ test('a lock is disposable only when it pins the retired core alone', () => {
     { pnpm: { overrides: { other: '1' } } },
     { workspaces: ['sub'] },
   ])
-    assert.ok(!onlyLegacyCoreLocked({ ...seed, ...extra }, lock));
+    assert.ok(!pruneLegacyCoreLock({ ...seed, ...extra }, lock));
   for (const other of [
     null,
     {},
     { ...lock, lockfileVersion: '6.0' },
     { ...lock, overrides: { unrelated: '1' } },
     { ...lock, snapshots: {} },
+    { ...lock, snapshots: { [key]: 'invalid' } },
+    { ...lock, snapshots: { [key]: [] } },
     { ...lock, packages: {} },
     { ...lock, importers: { '.': importer, sub: {} } },
     {
@@ -119,7 +121,72 @@ test('a lock is disposable only when it pins the retired core alone', () => {
       },
     },
   ])
-    assert.ok(!onlyLegacyCoreLocked(seed, other));
+    assert.ok(!pruneLegacyCoreLock(seed, other));
+});
+
+test('pruning follows both dependency trees and keeps shared pins and cycles', () => {
+  const specifier = 'file:./.auriga/auriga-dsh.tgz';
+  const version = 'file:.auriga/auriga-dsh.tgz';
+  const core = 'auriga-dsh@' + version;
+  const manifest = {
+    dependencies: { 'auriga-dsh': specifier, first: '^1', second: '2' },
+  };
+  const dependencies = {
+    'auriga-dsh': { specifier, version },
+    first: { specifier: '^1', version: '1.0.1' },
+    second: { specifier: '2', version: '2.0.0' },
+  };
+  const snapshots = {
+    [core]: { dependencies: { obsolete: '1', shared: '2' } },
+    'obsolete@1': { dependencies: { '@lab/common': '3' } },
+    'first@1.0.1': { dependencies: { shared: '2' } },
+    'second@2.0.0': { optionalDependencies: { shared: '2' } },
+    'shared@2': { dependencies: { '@lab/common': '3' } },
+    '@lab/common@3': { dependencies: { shared: '2' } },
+  };
+  const packages = Object.fromEntries(
+    Object.keys(snapshots).map((id) => [
+      id,
+      {
+        resolution:
+          id === core ? { tarball: version } : { integrity: 'pin-' + id },
+      },
+    ]),
+  );
+  const lock = {
+    lockfileVersion: '9.0',
+    importers: { '.': { dependencies } },
+    packages,
+    snapshots,
+  };
+  const original = structuredClone(lock);
+  const next = pruneLegacyCoreLock(manifest, lock);
+  assert.deepEqual(lock, original);
+  assert.deepEqual(next.importers['.'].dependencies, {
+    first: dependencies.first,
+    second: dependencies.second,
+  });
+  for (const table of ['packages', 'snapshots']) {
+    const retained = { ...lock[table] };
+    delete retained[core];
+    delete retained['obsolete@1'];
+    assert.deepEqual(next[table], retained);
+  }
+  for (const extra of [
+    { 'orphan@1': {} },
+    { 'first@1.0.1': { dependencies: { shared: 'missing' } } },
+    { 'second@2.0.0': { dependencies: { 'auriga-dsh': version } } },
+    { 'second@2.0.0': { dependencies: { shared: '2(peer@1)' } } },
+    { 'shared@2': { unknownEdges: { child: '3' } } },
+    { 'shared@2': { optionalDependencies: [] } },
+  ])
+    assert.equal(
+      pruneLegacyCoreLock(manifest, {
+        ...lock,
+        snapshots: { ...snapshots, ...extra },
+      }),
+      undefined,
+    );
 });
 
 test('desktop pnpm layout uses command-independent pnpmfile config syntax', (t) => {
@@ -237,13 +304,12 @@ function makeTgz(entries) {
 // there must fail the package check instead of silently skipping these tests.
 const staged =
   process.env.INSTALLER_STAGE && join(process.env.INSTALLER_STAGE, 'payload');
-const pnpmCli =
-  process.env.AURIGA_TEST_PNPM_CLI ||
-  (staged && join(staged, 'tools/pnpm/node_modules/pnpm/bin/pnpm.cjs'));
-const node =
-  process.env.AURIGA_TEST_NODE ||
-  (staged && join(staged, 'upstream/node/node.exe')) ||
-  process.execPath;
+const pnpmCli = staged
+  ? join(staged, 'tools/pnpm/node_modules/pnpm/bin/pnpm.cjs')
+  : process.env.AURIGA_TEST_PNPM_CLI;
+const node = staged
+  ? join(staged, 'upstream/node/node.exe')
+  : process.env.AURIGA_TEST_NODE || process.execPath;
 
 // Do not inherit user package-manager settings, auth, hooks or Node preload.
 function pnpmTestEnv(home) {
@@ -347,158 +413,200 @@ const releaseTest = {
   timeout: 120000,
 };
 
-test(
-  'the bundled plugin manager restores both files on failure and retires a core-only lock offline',
-  releaseTest,
-  async (t) => {
-    const {
-      root,
-      profile,
-      manifest,
-      modules,
-      lock,
-      oldCore,
-      seed,
-      archived,
-      wrapper,
-      env,
-    } = marketFixture(t);
-    const release = resolve(dirname(pnpmCli), '../../../../..');
-    const installAnchor = join(release, 'upstream/app/package.json');
-    const fromRelease = createRequire(installAnchor);
-    const load = (name) => import(pathToFileURL(fromRelease.resolve(name)));
-    const { Context } = await load('@deepseek-ai/cordis');
-    const { PluginManager } = await load('@deepseek-ai/dsh-plugin-manager');
-    const yaml = fromRelease('yaml');
-    put(
-      join(root, 'upstream/app/node_modules/yaml/index.js'),
-      'module.exports = require(' +
-        JSON.stringify(fromRelease.resolve('yaml')) +
-        ');',
-    );
-    const original = JSON.stringify(seed, null, 2) + '\n';
-    const version = 'file:.auriga/auriga-dsh.tgz';
-    const key = 'auriga-dsh@' + version;
-    const digest = (data) =>
-      'sha512-' + createHash('sha512').update(data).digest('base64');
-    const dep = 'uncached-legacy-fixture@1.0.0';
-    const pinned = yaml.stringify({
-      lockfileVersion: '9.0',
-      settings: { autoInstallPeers: false, excludeLinksFromLockfile: false },
-      importers: {
-        '.': {
-          dependencies: {
-            'auriga-dsh': {
-              specifier: seed.dependencies['auriga-dsh'],
-              version,
+for (const business of [false, true])
+  test(
+    'the bundled manager restores both files and installs offline with a ' +
+      (business ? 'mixed' : 'core-only') +
+      ' lock',
+    releaseTest,
+    async (t) => {
+      const {
+        root,
+        profile,
+        manifest,
+        modules,
+        lock,
+        oldCore,
+        seed,
+        archived,
+        wrapper,
+        env,
+      } = marketFixture(t);
+      const release = resolve(dirname(pnpmCli), '../../../../..');
+      const installAnchor = join(release, 'upstream/app/package.json');
+      const fromRelease = createRequire(installAnchor);
+      const load = (name) => import(pathToFileURL(fromRelease.resolve(name)));
+      const { Context } = await load('@deepseek-ai/cordis');
+      const { PluginManager } = await load('@deepseek-ai/dsh-plugin-manager');
+      const yaml = fromRelease('yaml');
+      put(
+        join(root, 'upstream/app/node_modules/yaml/index.js'),
+        'module.exports = require(' +
+          JSON.stringify(fromRelease.resolve('yaml')) +
+          ');',
+      );
+      const version = 'file:.auriga/auriga-dsh.tgz';
+      const key = 'auriga-dsh@' + version;
+      const digest = (data) =>
+        'sha512-' + createHash('sha512').update(data).digest('base64');
+      const dep = 'uncached-legacy-fixture@1.0.0';
+      const saved = {
+        lockfileVersion: '9.0',
+        settings: { autoInstallPeers: false, excludeLinksFromLockfile: false },
+        importers: {
+          '.': {
+            dependencies: {
+              'auriga-dsh': {
+                specifier: seed.dependencies['auriga-dsh'],
+                version,
+              },
             },
           },
         },
-      },
-      packages: {
-        [key]: {
-          resolution: { integrity: digest(archived), tarball: version },
-          version: '1.0.0',
+        packages: {
+          [key]: {
+            resolution: { integrity: digest(archived), tarball: version },
+            version: '1.0.0',
+          },
+          [dep]: { resolution: { integrity: digest('unused fixture') } },
         },
-        [dep]: { resolution: { integrity: digest('unused fixture') } },
-      },
-      snapshots: {
-        [key]: { dependencies: { 'uncached-legacy-fixture': '1.0.0' } },
-        [dep]: {},
-      },
-    });
-    put(manifest, original);
-    put(lock, pinned);
-    const patchPath = join(profile, 'cordis.patch.yml');
-    put(patchPath, '[]\n');
-    const ctx = new Context();
-    ctx.provide('loader', { entries: () => [] });
-    ctx.provide('profileContext', {
-      name: 'auriga',
-      dir: profile,
-      home: root,
-      cwd: profile,
-      installAnchor,
-      startedBundles: [],
-      patchPath,
-      overlayPaths: [],
-      packageManager: { command: node, args: [wrapper, root], env },
-    });
-    const fiber = await ctx.plugin(PluginManager, {
-      registry: 'http://127.0.0.1:1/',
-      fallbackRegistries: [],
-      outputBytes: 16384,
-      lockWaitMs: 3000,
-      inspectTimeoutMs: 15000,
-      idleTimeoutMs: 30000,
-    });
-    t.after(() => fiber.dispose());
-    const install = (id, payload) => {
-      const target = join(root, 'auriga-plugin-' + id, 'payload.tgz');
-      put(target, payload);
-      return ctx.pluginManager.installBundle('file:' + target, {
-        approvedBuilds: [],
-        enabled: false,
-      });
-    };
-    const bundle = (name) =>
-      makeTgz({
-        'package/package.json': JSON.stringify({
-          name,
+        snapshots: {
+          [key]: { dependencies: { 'uncached-legacy-fixture': '1.0.0' } },
+          [dep]: {},
+        },
+      };
+      const name = 'local-fixture';
+      const local = 'file:local.tgz';
+      const id = name + '@' + local;
+      if (business) {
+        const bytes = makeTgz({
+          'package/package.json': JSON.stringify({ name, version: '1.0.0' }),
+        });
+        put(join(profile, 'local.tgz'), bytes);
+        const specifier = 'file:./local.tgz';
+        seed.dependencies[name] = specifier;
+        seed.dsh.profile.bundles.push(name);
+        saved.importers['.'].dependencies[name] = { specifier, version: local };
+        saved.packages[id] = {
+          resolution: { integrity: digest(bytes), tarball: local },
           version: '1.0.0',
-          dsh: { bundle: { patch: 'cordis.patch.yml' } },
-        }),
-        'package/cordis.patch.yml': '[]\n',
+        };
+        saved.snapshots[id] = {};
+      }
+      const original = JSON.stringify(seed, null, 2) + '\n';
+      const pinned = yaml.stringify(saved);
+      put(manifest, original);
+      put(lock, pinned);
+      const patchPath = join(profile, 'cordis.patch.yml');
+      put(patchPath, '[]\n');
+      const ctx = new Context();
+      ctx.provide('loader', { entries: () => [] });
+      ctx.provide('profileContext', {
+        name: 'auriga',
+        dir: profile,
+        home: root,
+        cwd: profile,
+        installAnchor,
+        startedBundles: [],
+        patchPath,
+        overlayPaths: [],
+        packageManager: { command: node, args: [wrapper, root], env },
       });
-    const restored = () => {
-      assert.equal(readFileSync(manifest, 'utf8'), original);
-      assert.equal(readFileSync(lock, 'utf8'), pinned);
+      const fiber = await ctx.plugin(PluginManager, {
+        registry: 'http://127.0.0.1:1/',
+        fallbackRegistries: [],
+        outputBytes: 16384,
+        lockWaitMs: 3000,
+        inspectTimeoutMs: 15000,
+        idleTimeoutMs: 30000,
+      });
+      t.after(() => fiber.dispose());
+      const install = (id, payload) => {
+        const target = join(root, 'auriga-plugin-' + id, 'payload.tgz');
+        put(target, payload);
+        return ctx.pluginManager.installBundle('file:' + target, {
+          approvedBuilds: [],
+          enabled: false,
+        });
+      };
+      const bundle = (name) =>
+        makeTgz({
+          'package/package.json': JSON.stringify({
+            name,
+            version: '1.0.0',
+            dsh: { bundle: { patch: 'cordis.patch.yml' } },
+          }),
+          'package/cordis.patch.yml': '[]\n',
+        });
+      const restored = () => {
+        assert.equal(readFileSync(manifest, 'utf8'), original);
+        assert.equal(readFileSync(lock, 'utf8'), pinned);
+        assert.deepEqual(readFileSync(oldCore), archived);
+      };
+      if (!business) {
+        // Another root might be a business package. Missing metadata must fail closed.
+        const mixed = yaml.parse(pinned);
+        mixed.importers['.'].dependencies['uncached-legacy-fixture'] = {
+          specifier: '1.0.0',
+          version: '1.0.0',
+        };
+        const mixedText = yaml.stringify(mixed);
+        const user = JSON.stringify({
+          ...seed,
+          dependencies: {
+            ...seed.dependencies,
+            'uncached-legacy-fixture': '1.0.0',
+          },
+        });
+        put(manifest, user);
+        put(lock, mixedText);
+        const refused = await install('Mixed1', bundle('market-fixture'));
+        assert.equal(refused.application, 'failed');
+        assert.match(refused.packageResult.output, /ERR_PNPM_NO_OFFLINE_/);
+        assert.equal(readFileSync(lock, 'utf8'), mixedText);
+        assert.equal(readFileSync(manifest, 'utf8'), user);
+        put(manifest, original);
+        put(lock, pinned);
+      }
+      const bad = await install('Bad001', 'truncated');
+      assert.equal(bad.application, 'failed');
+      assert.match(bad.packageResult.output, /ERR_PNPM_TARBALL_EXTRACT/);
+      restored();
+      const reserved = await install('Bad002', bundle('auriga-dsh'));
+      assert.equal(reserved.application, 'failed');
+      assert.match(reserved.packageResult.output, /auriga-dsh is reserved/);
+      assert.ok(!existsSync(join(modules, 'auriga-dsh')));
+      restored();
+      const ok = await install('Good01', bundle('market-fixture'));
+      assert.equal(ok.packageResult.exitCode, 0, ok.packageResult.output);
+      assert.equal(ok.target, 'market-fixture');
+      if (business) {
+        const after = yaml.parse(readFileSync(lock, 'utf8'));
+        assert.deepEqual(
+          after.importers['.'].dependencies[name],
+          saved.importers['.'].dependencies[name],
+        );
+        assert.deepEqual(after.packages[id], saved.packages[id]);
+        assert.deepEqual(after.snapshots[id], saved.snapshots[id]);
+        assert.equal(
+          json(manifest).dependencies[name],
+          seed.dependencies[name],
+        );
+        assert.equal(
+          json(join(modules, name, 'package.json')).version,
+          '1.0.0',
+        );
+      }
+      assert.equal(ok.application, 'restart-required');
+      assert.equal(json(manifest).dependencies['auriga-dsh'], undefined);
+      assert.deepEqual(json(manifest).dsh, seed.dsh);
+      assert.doesNotMatch(
+        readFileSync(lock, 'utf8'),
+        /auriga-dsh|uncached-legacy/,
+      );
       assert.deepEqual(readFileSync(oldCore), archived);
-    };
-    // Another root might be a business package. Missing metadata must fail closed.
-    const mixed = yaml.parse(pinned);
-    mixed.importers['.'].dependencies['uncached-legacy-fixture'] = {
-      specifier: '1.0.0',
-      version: '1.0.0',
-    };
-    const mixedText = yaml.stringify(mixed);
-    const user = JSON.stringify({
-      ...seed,
-      dependencies: {
-        ...seed.dependencies,
-        'uncached-legacy-fixture': '1.0.0',
-      },
-    });
-    put(manifest, user);
-    put(lock, mixedText);
-    const refused = await install('Mixed1', bundle('market-fixture'));
-    assert.equal(refused.application, 'failed');
-    assert.match(refused.packageResult.output, /ERR_PNPM_NO_OFFLINE_/);
-    assert.equal(readFileSync(lock, 'utf8'), mixedText);
-    assert.equal(readFileSync(manifest, 'utf8'), user);
-    put(manifest, original);
-    put(lock, pinned);
-    const bad = await install('Bad001', 'truncated');
-    assert.equal(bad.application, 'failed');
-    assert.match(bad.packageResult.output, /ERR_PNPM_TARBALL_EXTRACT/);
-    restored();
-    const reserved = await install('Bad002', bundle('auriga-dsh'));
-    assert.equal(reserved.application, 'failed');
-    assert.match(reserved.packageResult.output, /auriga-dsh is reserved/);
-    assert.ok(!existsSync(join(modules, 'auriga-dsh')));
-    restored();
-    const ok = await install('Good01', bundle('market-fixture'));
-    assert.equal(ok.target, 'market-fixture');
-    assert.equal(ok.application, 'restart-required');
-    assert.equal(json(manifest).dependencies['auriga-dsh'], undefined);
-    assert.deepEqual(json(manifest).dsh, seed.dsh);
-    assert.doesNotMatch(
-      readFileSync(lock, 'utf8'),
-      /auriga-dsh|uncached-legacy/,
-    );
-    assert.deepEqual(readFileSync(oldCore), archived);
-  },
-);
+    },
+  );
 
 test(
   'market add on an upgraded profile works offline without the legacy core cache',

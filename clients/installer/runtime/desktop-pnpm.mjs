@@ -4,12 +4,13 @@ import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { assertLocalPath, durableWrite } from './host-lock.mjs';
 import { yamlParser } from './skill-config.mjs';
 import {
   desktopPnpmLayout,
   hasLegacyDesktopCore,
-  onlyLegacyCoreLocked,
+  pruneLegacyCoreLock,
   resolveDesktopPnpmArgs,
 } from './desktop-pnpm-layout.mjs';
 
@@ -59,38 +60,30 @@ function run(command) {
   return result.status ?? 1;
 }
 
-function retireOrphanLock(seed) {
-  // pnpm verifies even unused resolutions before a lockfile-only remove.
-  // The manager has snapshotted the original bytes. Never reset a mixed lock.
+function pruneOldResolutions(seed) {
+  // pnpm verifies even unused dependencies before a lockfile-only remove.
   const path = join(profile, 'pnpm-lock.yaml');
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (
-    !stat?.isFile() ||
-    stat.size > 1024 * 1024 ||
-    Object.keys(seed.dependencies).length !== 1
-  )
-    return;
+  if (!stat?.isFile() || stat.size > 1024 * 1024) return;
   const yaml = createRequire(import.meta.url)(
     fileURLToPath(
       new URL('../../upstream/app/node_modules/yaml', import.meta.url),
     ),
   );
-  let lock;
+  const parse = yamlParser(yaml);
+  const original = readFileSync(path, 'utf8');
+  let next;
   try {
-    lock = yamlParser(yaml)(readFileSync(path, 'utf8'));
+    const projected = pruneLegacyCoreLock(seed, parse(original));
+    if (!projected) return;
+    next = yaml.stringify(projected);
+    if (!isDeepStrictEqual(parse(next), projected)) return;
   } catch {
-    return; // Leave unknown formats and diagnostics to pnpm.
+    return; // Unknown formats remain subject to the normal pnpm checks.
   }
-  if (onlyLegacyCoreLocked(seed, lock)) {
-    durableWrite(
-      path,
-      yaml.stringify({
-        lockfileVersion: lock.lockfileVersion,
-        settings: lock.settings,
-        importers: { '.': {} },
-      }),
-    );
-  }
+  if (readFileSync(path, 'utf8') !== original)
+    throw new Error('desktop lockfile changed');
+  durableWrite(path, next);
 }
 
 const seed = marketOffline && readManifest();
@@ -103,7 +96,7 @@ if (
 ) {
   // installBundle holds the profile lock and restores both files on failure.
   // Drop only the old declaration before add resolves uncached registry deps.
-  retireOrphanLock(seed);
+  pruneOldResolutions(seed);
   const status = run([
     'remove',
     'auriga-dsh',

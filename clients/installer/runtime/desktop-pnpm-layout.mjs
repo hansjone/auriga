@@ -120,44 +120,107 @@ export function hasLegacyDesktopCore(profile, manifest) {
   );
 }
 
+const mapping = (value) =>
+  value !== null &&
+  typeof value === 'object' &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
 const sole = (value, key) =>
-  value != null && Object.keys(value).length === 1 && Object.hasOwn(value, key);
+  mapping(value) &&
+  Object.keys(value).length === 1 &&
+  Object.hasOwn(value, key);
 
-/** A plain, single-importer v9 lock with no remaining dependency to pin. */
-export function onlyLegacyCoreLocked(manifest, lock) {
+// Only handle plain v9 edges with exact, matching package and snapshot IDs.
+// An alias, link, qualified peer or unknown edge must never lose its pin.
+function reachable(lock, roots) {
+  const ids = new Set(roots);
+  for (const id of ids) {
+    const snapshot = lock.snapshots[id];
+    if (!mapping(lock.packages[id]?.resolution) || !mapping(snapshot)) return;
+    for (const [kind, edges] of Object.entries(snapshot)) {
+      if (
+        kind === 'transitivePeerDependencies' &&
+        Array.isArray(edges) &&
+        edges.every((name) => typeof name === 'string')
+      )
+        continue;
+      if (
+        !['dependencies', 'optionalDependencies'].includes(kind) ||
+        !mapping(edges)
+      )
+        return;
+      for (const [name, version] of Object.entries(edges)) {
+        if (typeof version !== 'string') return;
+        ids.add(name + '@' + version);
+      }
+    }
+  }
+  return ids;
+}
+
+/** Drop only records exclusive to the old core. Leave unusual graphs to pnpm. */
+export function pruneLegacyCoreLock(manifest, lock) {
   const core = 'auriga-dsh';
   const file = 'file:.auriga/auriga-dsh.tgz';
   const key = core + '@' + file;
   const importer = lock?.importers?.['.'];
-  const dep = importer?.dependencies?.[core];
-  return (
-    sole(manifest.dependencies, core) &&
-    manifest.dependencies[core] === legacySpec &&
-    ![
+  const deps = importer?.dependencies;
+  if (
+    manifest.dependencies?.[core] !== legacySpec ||
+    [
       manifest.devDependencies,
       manifest.optionalDependencies,
       manifest.peerDependencies,
       manifest.workspaces,
       manifest.pnpm,
-    ].some((group) => group && Object.keys(group).length) &&
-    lock?.lockfileVersion === '9.0' &&
-    Object.keys(lock).every((key) =>
+    ].some((group) => group && Object.keys(group).length) ||
+    lock?.lockfileVersion !== '9.0' ||
+    !Object.keys(lock).every((name) =>
       [
         'lockfileVersion',
         'settings',
         'importers',
         'packages',
         'snapshots',
-      ].includes(key),
-    ) &&
-    sole(lock.importers, '.') &&
-    sole(importer, 'dependencies') &&
-    sole(importer.dependencies, core) &&
-    dep?.specifier === legacySpec &&
-    dep.version === file &&
-    lock.packages?.[key]?.resolution?.tarball === file &&
-    !!lock.snapshots?.[key]
-  );
+      ].includes(name),
+    ) ||
+    !sole(lock.importers, '.') ||
+    !sole(importer, 'dependencies') ||
+    !mapping(deps) ||
+    !mapping(lock.packages) ||
+    !mapping(lock.snapshots) ||
+    Object.keys(deps).length !== Object.keys(manifest.dependencies).length ||
+    deps[core]?.version !== file ||
+    lock.packages[key]?.resolution?.tarball !== file
+  )
+    return;
+
+  const roots = [];
+  for (const [name, pin] of Object.entries(deps)) {
+    if (
+      typeof pin?.specifier !== 'string' ||
+      pin.specifier !== manifest.dependencies[name] ||
+      typeof pin.version !== 'string'
+    )
+      return;
+    if (name !== core) roots.push(name + '@' + pin.version);
+  }
+  const legacy = reachable(lock, [key]);
+  const keep = reachable(lock, roots);
+  if (!legacy || !keep || keep.has(key)) return;
+  // Unaccounted entries could refer to the same dependencies. Do not guess.
+  for (const table of [lock.packages, lock.snapshots]) {
+    if (Object.keys(table).some((id) => !legacy.has(id) && !keep.has(id)))
+      return;
+  }
+  const result = structuredClone(lock);
+  delete result.importers['.'].dependencies[core];
+  if (!roots.length) result.importers['.'] = {};
+  for (const id of legacy) {
+    if (keep.has(id)) continue;
+    delete result.packages[id];
+    delete result.snapshots[id];
+  }
+  return result;
 }
 
 /** Use absolute roots. pnpm records the virtual store relative to modulesDir. */
