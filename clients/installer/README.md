@@ -200,7 +200,7 @@ node payload/auriga/runtime/cli.mjs install --payload payload --root <独立安�
 
 安装器在切换版本前备份用户配置。提交两份版本指针并完成事务收尾后，只把过期版本和旧快照在原盘改名，保留当前版、回退版、已准备好的更新以及最近三份完整配置快照。新工作台运行后才逐项回收改名目录。退出时中断，下次成功启动继续。更新后磁盘空间可能稍晚释放，文件仍被占用时会保留下来重试。不要手工删除版本或备份目录。
 
-诊断时分别记录点击重启、托盘退出、工作台恢复可用三个时间点。数据目录下的 `auriga/logs/desktop-update.log` 记录各阶段的 `elapsedMs`，包括下载、校验、配置备份（`profile-backup`）、版本切换（`commit-pointers`）、历史改名（`history-retire`）与后台回收（`history-prune`）。总耗时包含子阶段，不能重复相加。`runtime-ready` 表示工作台运行时已启动，浏览器可用时间需另测。遇到 `EPERM` 时对照队列重命名的 `retrying` 和 `rename-complete`，确认实际等待和是否恢复。
+诊断时分别记录点击重启、托盘退出、工作台恢复可用三个时间点。数据目录下的 `auriga/logs/desktop-update.log` 用 `operation=prepare` 和 `operation=apply` 区分准备和应用更新时的校验。各阶段的 `elapsedMs` 包括下载、校验、配置备份（`profile-backup`）、版本切换（`commit-pointers`）、历史改名（`history-retire`）与后台回收（`history-prune`）。总耗时包含子阶段，不能重复相加。`runtime-ready` 表示工作台运行时已启动，浏览器可用时间需另测。遇到 `EPERM` 时对照队列重命名的 `retrying` 和 `rename-complete`，确认实际等待和是否恢复。
 
 ### Windows 旧版升级兼容性
 

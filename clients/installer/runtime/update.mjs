@@ -1171,6 +1171,28 @@ export function createUpdater({
         prestagedTargetId = null;
       let installStage = 'staging',
         previousId;
+      let stageStart = performance.now(),
+        timingFields;
+      const finishStage = () => {
+        if (installStage !== 'profile-backup')
+          recordTiming(
+            (detail) => logUpdateTiming(root, detail),
+            installStage,
+            stageStart,
+            {
+              operation: 'prepare',
+              background,
+              ...timingFields,
+            },
+          );
+      };
+      const beginStage = (stage, fields) => {
+        if (stage === installStage) return;
+        finishStage();
+        installStage = stage;
+        stageStart = performance.now();
+        timingFields = fields;
+      };
       const cleanResume = (dir) => removeResume(dir, RM_DIR_RETRY);
       controller = new AbortController();
       try {
@@ -1231,7 +1253,7 @@ export function createUpdater({
         const archive = stagedPackagePath(temporary);
         const savedBytes =
           statSync(archive, { throwIfNoEntry: false })?.size ?? 0;
-        installStage = 'download';
+        beginStage('download', { sizeBytes: body.sizeBytes, savedBytes });
         progress('downloading', {
           error: null,
           failure: null,
@@ -1241,7 +1263,6 @@ export function createUpdater({
         });
         let lastProgress = 0,
           lastBytes = 0;
-        const downloadStart = performance.now();
         const downloadResult = await downloadPackage(
           request,
           platformUrl(origin, `packages/${body.sequence}`, binding),
@@ -1265,20 +1286,10 @@ export function createUpdater({
             },
           },
         );
-        recordTiming(
-          (detail) => logUpdateTiming(root, detail),
-          'download',
-          downloadStart,
-          {
-            sizeBytes: body.sizeBytes,
-            savedBytes,
-            background,
-          },
-        );
         // UI shows these verifying stages separately; Ed25519 on the release
         // envelope was already checked before the transfer started.
         progress('verifying', { stage: 'verify-archive' });
-        installStage = 'verify-archive';
+        beginStage('verify-archive');
         const actualSha = downloadResult?.sha256 ?? sha256File(archive);
         if (actualSha !== body.sha256) {
           retain = false;
@@ -1332,11 +1343,11 @@ export function createUpdater({
             }
           }
           progress('verifying', { stage: 'extract' });
-          installStage = 'extract';
+          beginStage('extract');
           const unpackedDir = join(temporary, 'unpacked');
           payload = await extract(archive, unpackedDir, { reuse });
           progress('verifying', { stage: 'verify-package' });
-          installStage = 'verify-package';
+          beginStage('verify-package');
           const verifyConcurrency = background ? 4 : 12;
           try {
             manifest = reuse
@@ -1357,14 +1368,14 @@ export function createUpdater({
           )
             throw new Error('package ID/version mismatch');
           progress('verifying', { stage: 'prepare' });
-          installStage = 'prepare';
+          beginStage('prepare');
           const stagedTarget = await stageVersionDir({
             root,
             payload,
             id: body.packageId,
             signal: controller.signal,
             progress: (stage) => {
-              installStage = stage;
+              beginStage(stage);
               progress('verifying', { stage });
             },
             onRename: logVersionRename(root),
@@ -1376,7 +1387,7 @@ export function createUpdater({
           let smokeVerified = false;
           if (isScopedCore(stagedTarget)) {
             progress('verifying', { stage: 'smoke' });
-            installStage = 'smoke';
+            beginStage('smoke');
             const smokeHome = mkdtempSync(
               join(tmpdir(), 'auriga-prestage-smoke-'),
             );
@@ -1400,10 +1411,10 @@ export function createUpdater({
           };
         } else {
           progress('verifying', { stage: 'extract' });
-          installStage = 'extract';
+          beginStage('extract');
           payload = await extract(archive, join(temporary, 'unpacked'));
           progress('verifying', { stage: 'verify-package' });
-          installStage = 'verify-package';
+          beginStage('verify-package');
           manifest =
             extract === extractArchive
               ? verifyPackageManifest(payload)
@@ -1419,7 +1430,7 @@ export function createUpdater({
             await removeScratch(join(temporary, 'unpacked'), root);
         }
         progress('verifying', { stage: 'check-release' });
-        installStage = 'check-release';
+        beginStage('check-release');
         verified(pending); // expiry may have elapsed during the download
         // A withdrawn or replaced release must not be queued after a long transfer.
         const latestResponse = await request(
@@ -1445,7 +1456,7 @@ export function createUpdater({
         }
         if (defer) {
           progress('verifying', { stage: 'queue' });
-          installStage = 'queue';
+          beginStage('queue');
           writeFileSync(
             join(temporary, 'release.json'),
             JSON.stringify(pending),
@@ -1495,7 +1506,7 @@ export function createUpdater({
           };
         }
         progress('installing');
-        installStage = 'installation';
+        beginStage('installation');
         install({
           root,
           payload,
@@ -1506,7 +1517,7 @@ export function createUpdater({
           onSmoke: logSmoke(root),
           onTiming: (detail) => logUpdateTiming(root, detail),
           progress: (stage) => {
-            installStage = stage;
+            beginStage(stage);
             if (stage === 'wait-files') progress('installing', { stage });
           },
         });
@@ -1533,7 +1544,7 @@ export function createUpdater({
               updateWasRolledBack(root, previousId, installStage)
                 ? 'rolled_back'
                 : 'failed',
-              installStage,
+              installStage === 'profile-backup' ? 'profile' : installStage,
               failure.code,
             );
           if (unlock)
@@ -1547,6 +1558,7 @@ export function createUpdater({
         }
         throw error;
       } finally {
+        finishStage();
         try {
           if (temporary && !retain) cleanResume(temporary);
         } catch (error) {
@@ -1765,7 +1777,9 @@ async function applyPendingLocked(
   const timed = (name, since) => {
     // The installer records the snapshot itself, also for offline setup.
     if (name !== 'profile-backup')
-      recordTiming((detail) => logUpdateTiming(root, detail), name, since);
+      recordTiming((detail) => logUpdateTiming(root, detail), name, since, {
+        operation: 'apply',
+      });
   };
   const note = (next) => {
     if (stage === next) return;

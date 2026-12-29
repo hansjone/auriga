@@ -21,6 +21,7 @@ import {
   CrashError,
 } from '../runtime/core.mjs';
 import { buildPayload, tempBase } from './helpers.mjs';
+import { transferLock } from '../runtime/update-state.mjs';
 
 function layout(t) {
   const base = tempBase(t);
@@ -186,6 +187,80 @@ test('malformed pending metadata does not discard a prepared version and a stop 
   assert.deepEqual(retired(versions), moved);
   await pruneRetiredHistory(root, dataHome);
   assert.deepEqual(retired(versions), []);
+});
+
+test('startup recovery commits while a transfer owns an unpublished prepared version', (t) => {
+  const { root, versions, make, put } = layout(t);
+  const [a, b, c, pending] = [0, 1, 2, 3].map(make);
+  put(a);
+  put(b);
+  assert.throws(
+    () =>
+      put(c, {
+        fault(point) {
+          if (point === 'after-current-txt') throw new CrashError('power loss');
+        },
+      }),
+    CrashError,
+  );
+  const release = transferLock(root);
+  try {
+    // stageVersionDir has published the verified directory, but the tray is
+    // still doing its smoke check before publishing prepared.json.
+    const target = versionDir(root, pending.id);
+    renameSync(pending.dir, target);
+    assert.equal(recover(root), true);
+    assert.equal(recover(root), false);
+    assert.equal(readState(root).current, c.id);
+    assert.equal(readState(root).previous, b.id);
+    assert.equal(existsSync(join(root, 'txn.json')), false);
+    assert.ok(existsSync(join(target, 'manifest.json')));
+    assert.deepEqual(retired(versions), []);
+    assert.throws(() => transferLock(root), { code: 'desktop.in_use' });
+    mkdirSync(join(root, 'desktop-pending'));
+    writeFileSync(
+      join(root, 'desktop-pending/prepared.json'),
+      JSON.stringify({ packageId: pending.id }),
+    );
+  } finally {
+    release();
+  }
+  put(make(4));
+  assert.ok(existsSync(join(versionDir(root, pending.id), 'manifest.json')));
+  assert.equal(retired(versions).length, 2);
+});
+
+test('interrupting cleanup after one file is removed keeps the remaining history resumable', async (t) => {
+  const { root, dataHome, versions, make, put } = layout(t);
+  const a = make(0),
+    b = make(1),
+    c = make(2);
+  put(a);
+  put(b);
+  put(c);
+  const [dir] = retired(versions);
+  const files = ['00.old', '01.old', '02.old'].map((name) => join(dir, name));
+  for (const file of files) writeFileSync(file, 'old');
+  const { pruneRetiredHistory } =
+    await import('../runtime/install-history.mjs');
+  const reports = [];
+  // Observe actual filesystem changes, independent of directory order, clocks
+  // and how fast the filesystem happens to complete the pending operation.
+  const signal = {
+    get aborted() {
+      return files.some((file) => !existsSync(file));
+    },
+  };
+  await pruneRetiredHistory(root, dataHome, {
+    signal,
+    onTiming: (r) => reports.push(r),
+  });
+  assert.equal(files.filter(existsSync).length, 2);
+  assert.ok(reports.some((r) => r.interrupted && r.removed === 0));
+  await pruneRetiredHistory(root, dataHome);
+  assert.deepEqual(retired(versions), []);
+  for (const release of [b, c])
+    assert.ok(existsSync(join(versionDir(root, release.id), 'manifest.json')));
 });
 
 test('history cleanup refuses redirected locations and never descends into links', async (t) => {

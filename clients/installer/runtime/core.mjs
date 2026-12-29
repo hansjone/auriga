@@ -1569,14 +1569,22 @@ function abort(root, dataHome, txn) {
   rmWithRetry(txnFile(root), { force: true });
 }
 
-function finish(root, onTiming) {
+function finish(root, onTiming, transfer) {
   const start = performance.now();
   rmWithRetry(join(root, 'bin.prev'), { recursive: true, force: true });
   rmWithRetry(join(root, 'bin.prev.partial'), { recursive: true, force: true });
   rmWithRetry(txnFile(root), { force: true });
   recordTiming(onTiming, 'commit-finalize', start);
   try {
-    retireInstallHistory(root, readState(root), onTiming);
+    // During launch-time recovery the tray can be preparing a version
+    // between its staging rename and publishing prepared.json. Never inspect
+    // history in that window. Commit recovery itself must still finish.
+    const release = holdsTransfer(root, transfer) ? null : transferLock(root);
+    try {
+      retireInstallHistory(root, readState(root), onTiming);
+    } finally {
+      release?.();
+    }
   } catch {
     // History maintenance is best effort and happens after the change is final.
   }
@@ -1586,7 +1594,7 @@ function finish(root, onTiming) {
  * Finish or undo a change that was interrupted (crash, power loss).
  * Called at the start of every command.
  */
-export function recover(root) {
+export function recover(root, transfer) {
   root = resolve(root);
   if (!existsSync(txnFile(root)))
     return (
@@ -1603,7 +1611,7 @@ export function recover(root) {
     state?.current === txn.to &&
     currentTxt === txn.to
   ) {
-    finish(root);
+    finish(root, undefined, transfer);
     return true;
   }
   abort(root, txn.dataHome, txn);
@@ -1616,6 +1624,7 @@ export function recover(root) {
  */
 function transition({
   root,
+  transfer,
   dataHome,
   from,
   toId,
@@ -1691,7 +1700,7 @@ function transition({
       );
     throw error;
   }
-  finish(root, onTiming);
+  finish(root, onTiming, transfer);
 }
 
 const noFault = () => {};
@@ -2184,7 +2193,10 @@ export function install(options) {
         throw new Error('installer update ownership lost');
       const release = transfer ? null : transferLock(root);
       try {
-        const result = installStopped(options);
+        const result = installStopped({
+          ...options,
+          transfer: transfer ?? release,
+        });
         if (!transfer && existsSync(join(root, 'desktop-update.json'))) {
           try {
             const active = readJson(
@@ -2206,6 +2218,7 @@ export function install(options) {
 
 function installStopped({
   payload,
+  transfer,
   root,
   dataHome,
   platformOrigin,
@@ -2350,7 +2363,7 @@ function installStopped({
   );
   let id, previous;
   try {
-    recover(root);
+    recover(root, transfer);
     id = manifest.id;
     const state = readState(root);
     if (
@@ -2449,6 +2462,7 @@ function installStopped({
     }
     transition({
       root,
+      transfer,
       dataHome,
       from: state,
       toId: id,
@@ -2526,7 +2540,7 @@ export function rollback(options) {
   try {
     const release = transferLock(root);
     try {
-      return rollbackStopped(options);
+      return rollbackStopped({ ...options, transfer: release });
     } finally {
       release();
     }
@@ -2537,13 +2551,14 @@ export function rollback(options) {
 
 function rollbackStopped({
   root,
+  transfer,
   smoke = defaultSmoke,
   onSmoke,
   fault = noFault,
 }) {
   root = resolve(root);
   assertOwned(root);
-  recover(root);
+  recover(root, transfer);
   const state = readState(root);
   if (!state?.previous) throw new Error('no previous version to roll back to');
   stopPostgresRuntimeSync(versionDir(root, state.current), state.dataHome);
@@ -2574,6 +2589,7 @@ function rollbackStopped({
   revokeForeignDataClaim(root, state.dataHome, state.dataOwner);
   transition({
     root,
+    transfer,
     dataHome: state.dataHome,
     from: state,
     toId: state.previous,
@@ -2605,7 +2621,7 @@ export function uninstall({ root, purgeData = false }) {
     const release = transferLock(root);
     try {
       result = withUpdateStateLock(root, () =>
-        uninstallStopped(root, purgeData),
+        uninstallStopped(root, purgeData, release),
       );
     } finally {
       release();
@@ -2627,8 +2643,8 @@ export function uninstall({ root, purgeData = false }) {
   return result;
 }
 
-function uninstallStopped(root, purgeData) {
-  recover(root);
+function uninstallStopped(root, purgeData, transfer) {
+  recover(root, transfer);
   const state = readState(root);
   if (!state) throw new Error(`no installation state in ${root}`);
   stopPostgresRuntimeSync(versionDir(root, state.current), state.dataHome);

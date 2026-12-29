@@ -1672,6 +1672,25 @@ test('defer queue rename retries transient EPERM and keeps resume if publish sti
   assert.equal(published.operation, 'publish');
   assert.equal(published.retries, 2);
   assert.equal(published.lastCode, 'EPERM');
+  for (const stage of [
+    'download',
+    'verify-archive',
+    'extract',
+    'verify-package',
+    'check-release',
+    'queue',
+  ]) {
+    assert.ok(
+      log.some(
+        (x) =>
+          x.phase === 'timing' &&
+          x.operation === 'prepare' &&
+          x.stage === stage &&
+          x.elapsedMs >= 0,
+      ),
+      stage,
+    );
+  }
   assert.ok(published.elapsedMs >= 0);
   assert.ok(!JSON.stringify(published).includes(f.root));
   assert.ok(

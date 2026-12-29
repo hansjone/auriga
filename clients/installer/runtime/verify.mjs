@@ -71,6 +71,8 @@ async function sha256FileAsync(file, buffer, listed) {
       hash.update(buffer.subarray(0, bytesRead));
     }
   } catch (error) {
+    if (listed && error.code === 'EISDIR')
+      throw packageFileError(listed.path, 'listed file is a directory');
     if (listed && !handle && ['ENOENT', 'ENOTDIR'].includes(error.code))
       throw packageFileError(listed.path, 'listed file missing');
     throw error;
@@ -280,8 +282,10 @@ export function verifyPackage(payload, { trees = true } = {}) {
     const full = join(payload, ...f.path.split('/'));
     if (!existsSync(full))
       throw packageFileError(f.path, 'listed file missing');
-    if (statSync(full).size !== f.size)
-      throw packageFileError(f.path, 'size mismatch');
+    const stat = statSync(full);
+    if (stat.isDirectory())
+      throw packageFileError(f.path, 'listed file is a directory');
+    if (stat.size !== f.size) throw packageFileError(f.path, 'size mismatch');
     if (sha256File(full) !== f.sha256)
       throw packageFileError(f.path, 'checksum mismatch');
   }
