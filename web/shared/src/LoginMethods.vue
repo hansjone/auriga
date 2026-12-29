@@ -8,6 +8,7 @@ const props = defineProps<{
   providers: LoginProvider[];
   selectedId?: string;
   disabled?: boolean;
+  showLabels?: boolean;
 }>();
 const emit = defineEmits<{ select: [provider: LoginProvider] }>();
 const { locale } = useI18n();
@@ -33,6 +34,7 @@ function icon(p: LoginProvider) {
   <div
     v-if="methods.length > 1"
     class="login-methods"
+    :class="{ labelled: showLabels }"
     data-testid="login-methods"
     role="group"
     :aria-label="locale === 'en' ? 'Sign-in methods' : '登录方式'"
@@ -61,6 +63,7 @@ function icon(p: LoginProvider) {
       >
         <path :d="icon(p)" />
       </svg>
+      <span v-if="showLabels">{{ label(p) }}</span>
     </button>
   </div>
 </template>
@@ -111,5 +114,53 @@ button:disabled {
 button:focus-visible {
   outline: 2px solid var(--auriga-accent-line);
   outline-offset: 2px;
+}
+.login-methods.labelled {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px 24px;
+  margin: 0 0 24px;
+  border-bottom: 1px solid var(--auriga-border);
+}
+.labelled button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  height: auto;
+  width: auto;
+  min-width: 0;
+  padding: 0 1px;
+  border-radius: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  opacity: 1;
+  overflow-wrap: anywhere;
+}
+.labelled button svg {
+  flex-shrink: 0;
+  width: 17px;
+  height: 17px;
+}
+.labelled button[aria-pressed='true'] {
+  color: var(--auriga-accent-line);
+}
+.labelled button[aria-pressed='true']::after {
+  inset: auto 0 -1px;
+  width: auto;
+  height: 2px;
+  border-radius: 2px;
+}
+.labelled button:disabled:not([aria-pressed='true']) {
+  opacity: 0.55;
+}
+@media (max-width: 480px) {
+  .labelled:has(button:nth-child(3)) {
+    column-gap: 16px;
+  }
+  .labelled:has(button:nth-child(3)) svg {
+    display: none;
+  }
 }
 </style>

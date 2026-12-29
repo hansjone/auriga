@@ -145,7 +145,7 @@ describe('cloud agent portal', () => {
         .map((row) => row.get('.agent-name').text()),
     ).toEqual([item.name, second.name]);
     expect(wrapper.text()).not.toMatch(
-      /管理界面|门户访问|开启多用户|关闭多用户/,
+      /管理界面|门户访问|开启多用户|关闭多用户|连接帮助|重新连接中/,
     );
     expect(fetcher).toHaveBeenCalledTimes(2);
     wrapper.unmount();
@@ -175,7 +175,14 @@ describe('cloud agent portal', () => {
       '/api/iam/v1/me',
       base,
     ]);
-    expect(wrapper.text()).toContain('云端工作台');
+    expect(wrapper.get('.agent-section').attributes('aria-label')).toBe(
+      '云端工作台',
+    );
+    expect(wrapper.text()).not.toContain('云端工作台');
+    const refresh = wrapper.get('[data-refresh-agents]');
+    expect(refresh.text()).toBe('');
+    expect(refresh.attributes('aria-label')).toBe('刷新');
+    expect(refresh.attributes('title')).toBe('刷新');
     expect(wrapper.text()).toContain('个人独享');
     expect(wrapper.text()).toContain('Lab');
     expect(wrapper.text()).not.toMatch(/管理界面|门户访问/);
@@ -185,11 +192,14 @@ describe('cloud agent portal', () => {
       '进入工作台 Lab',
     );
     expect(wrapper.get('[data-open-agent]').text()).toBe('进入工作台');
-    const recovery = wrapper.get('.workspace-recovery');
-    expect(recovery.get('summary').text()).toContain('重新连接中');
-    await recovery.get('summary').trigger('click');
-    expect(recovery.get('p').text()).toContain('未发送的草稿');
-    expect(recovery.get('p').text()).toContain('进入工作台');
+    expect(wrapper.findAll('.workspace-tools button')).toHaveLength(1);
+    expect(wrapper.text()).not.toMatch(/连接帮助|重新连接中|未发送的草稿/);
+    expect(
+      wrapper
+        .get('.workspace-tools desktop-download-stub')
+        .attributes('aria-label'),
+    ).toBe('桌面客户端');
+    expect(wrapper.find('#desktop-title').exists()).toBe(false);
     expect(fetcher).toHaveBeenCalledTimes(2);
     wrapper.findAllComponents(ElDropdownItem)[0]!.vm.$emit('click');
     await flushPromises();

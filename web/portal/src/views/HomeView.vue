@@ -242,16 +242,12 @@ async function logout() {
           t('login.retry')
         }}</ElButton>
       </div>
-      <template v-if="me">
-        <CloudAgentList v-if="!signingOut" />
+      <CloudAgentList v-if="me && !signingOut">
         <DesktopDownload
-          class="downloads-row"
           variant="compact"
-          aria-labelledby="desktop-title"
-        >
-          <h2 id="desktop-title">{{ portalT('desktopTitle') }}</h2>
-        </DesktopDownload>
-      </template>
+          :aria-label="portalT('desktopTitle')"
+        />
+      </CloudAgentList>
     </div>
   </div>
 </template>
@@ -261,63 +257,65 @@ async function logout() {
   position: relative;
   isolation: isolate;
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #08121f;
-  --auriga-text: #f2f8ff;
-  --auriga-muted: #a6b9cd;
-  --portal-row-bg: #101e2e;
-  --portal-row-border: #26394d;
-  --portal-link: #8ce4e0;
-  --portal-ready: #68ebc6;
-  --portal-personal: #8cc5eb;
-  --portal-action: #68ebdb;
+  background: #02142a;
+  color: #f4f9ff;
+  --auriga-text: #f4f9ff;
+  --auriga-muted: #bfd3e8;
+  --portal-row-bg: rgb(10 34 59 / 72%);
+  --portal-row-border: rgb(167 215 250 / 23%);
+  --portal-link: #9bf6e6;
+  --portal-ready: #7bf2cf;
+  --portal-personal: #a7d9ff;
+  --portal-action: #72eddb;
   --portal-action-text: #07342e;
 }
+.shell::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background:
+    linear-gradient(180deg, #010f23b3, transparent 22%),
+    linear-gradient(90deg, #02132999, transparent 66%),
+    url('./auriga-night.webp') 62% 54% / cover no-repeat;
+}
 .shell.light {
-  background: #f4f7fa;
-  --auriga-text: #132b40;
-  --auriga-muted: #50667b;
-  --portal-row-bg: #fff;
-  --portal-row-border: #d8e2eb;
+  --auriga-text: #102b40;
+  --auriga-muted: #455f77;
+  --portal-row-bg: rgb(244 250 255 / 92%);
+  --portal-row-border: rgb(255 255 255 / 64%);
   --portal-link: #086861;
-  --portal-ready: #097158;
+  --portal-ready: #08634f;
   --portal-personal: #1e5b8a;
   --portal-action: #08736a;
   --portal-action-text: #fff;
 }
-.topbar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  border-bottom: 1px solid rgba(148, 184, 224, 0.12);
-  background: rgba(6, 11, 20, 0.72);
-  backdrop-filter: blur(22px) saturate(150%);
-}
-.shell.light .topbar {
-  border-bottom-color: rgba(30, 58, 95, 0.1);
-  background: rgba(248, 251, 255, 0.8);
+.topbar-inner,
+.portal-main {
+  width: min(86%, 1360px);
+  margin-inline: auto;
+  box-sizing: border-box;
 }
 .topbar-inner {
-  width: min(920px, 90%);
-  margin: 0 auto;
-  padding: 0.85rem 0;
+  padding-block: clamp(20px, 3.8vh, 42px);
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 14px;
-  box-sizing: border-box;
+  gap: 8px;
 }
 .brand {
-  color: var(--auriga-text);
+  color: inherit;
   text-decoration: none;
   font-weight: 650;
   display: inline-flex;
   align-items: center;
   gap: 10px;
   letter-spacing: -0.02em;
-  font-size: 17px;
+  font-size: 19px;
   transition: opacity 0.16s ease;
 }
 .brand:hover {
@@ -337,9 +335,9 @@ async function logout() {
   padding: 0 10px;
   margin: 0;
   border-radius: 8px;
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--auriga-muted);
+  font-size: 14px;
+  font-weight: 550;
+  color: #d2e5f7;
   text-decoration: none;
   background: transparent;
   transition:
@@ -347,8 +345,8 @@ async function logout() {
     background-color 0.16s ease;
 }
 .actions :deep(.nav-btn.el-button:hover) {
-  color: var(--auriga-text);
-  background: var(--auriga-field-hover);
+  color: #fff;
+  background: #ffffff1a;
 }
 .actions :deep(.user-trigger > span) {
   gap: 9px;
@@ -370,7 +368,7 @@ async function logout() {
 .actions :deep(.user-trigger.el-button) {
   padding-left: 6px;
   padding-right: 8px;
-  color: var(--auriga-text);
+  color: #f4f9ff;
 }
 .user-avatar {
   display: inline-flex;
@@ -381,17 +379,12 @@ async function logout() {
   box-sizing: border-box;
   object-fit: cover;
   border-radius: 50%;
-  background: rgba(91, 147, 189, 0.22);
-  border: 1px solid rgba(91, 147, 189, 0.35);
-  color: var(--auriga-text);
+  background: #174363b3;
+  border: 1px solid #99d3f859;
+  color: #f4f9ff;
   font-size: 14px;
   font-weight: 650;
   line-height: 1;
-}
-.shell.light .user-avatar {
-  background: rgba(42, 101, 149, 0.12);
-  border-color: rgba(42, 101, 149, 0.25);
-  color: var(--auriga-accent);
 }
 .user-name {
   max-width: 160px;
@@ -404,23 +397,32 @@ async function logout() {
   flex-shrink: 0;
 }
 .portal-main {
-  position: relative;
-  z-index: 1;
-  width: min(920px, 90%);
-  margin: clamp(28px, 6vh, 72px) auto 3rem;
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
+  flex: 1 0 auto;
+  padding-block: 28px 20px;
+  display: grid;
+  gap: 20px;
+  grid-template-columns: min(438px, 63%);
+  padding-inline-start: min(3.44vw, 54px);
+}
+.portal-main:has(.agent-list:not(.solo)) {
+  grid-template-columns: min(536px, 66%);
+}
+.portal-main:has(.alert-banner) {
+  grid-template-rows: auto 1fr;
+}
+.error-card,
+.loading-status {
+  align-self: center;
 }
 .loading-status {
   margin: 0;
-  color: var(--auriga-muted);
+  color: #d2e5f7;
 }
 .alert-banner {
   padding: 0.85rem 1.15rem;
   border-radius: var(--auriga-radius-sm);
   border: 1px solid rgba(224, 140, 140, 0.28);
-  background: var(--auriga-danger-soft);
+  background: var(--portal-row-bg);
   color: var(--auriga-danger);
   font-size: var(--auriga-font-md);
 }
@@ -436,21 +438,13 @@ async function logout() {
   color: var(--auriga-danger);
   font-size: var(--auriga-font-md);
 }
-.downloads-row h2 {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.4;
-  font-weight: 600;
-  color: var(--auriga-text);
-}
-@media (max-width: 760px) {
+@media (max-width: 810px) {
+  .topbar-inner,
   .portal-main {
-    margin-top: 24px;
-    gap: 24px;
+    width: 88%;
   }
-  .topbar-inner {
-    padding: 0.7rem 0;
-    gap: 4px;
+  .portal-main {
+    padding-inline-start: 0;
   }
   .actions {
     gap: 0;
@@ -462,13 +456,58 @@ async function logout() {
     max-width: 90px;
   }
 }
-@media (max-width: 520px) {
+@media (max-aspect-ratio: 1/1), (max-width: 630px) and (min-height: 521px) {
+  .shell::before {
+    position: absolute;
+    inset: auto 0 0;
+    height: min(62vh, 66%);
+    mask-image: linear-gradient(transparent, black 41%);
+    background: url('./auriga-night.webp') 79% 54% / cover no-repeat;
+  }
+  .portal-main,
+  .portal-main:has(.agent-list:not(.solo)) {
+    grid-template-columns: 100%;
+    width: min(88%, 470px);
+    padding-inline-start: 0;
+    flex: none;
+    padding-block: clamp(18px, 7vh, 74px) 38vh;
+  }
+}
+@media (max-width: 600px) {
   .user-name {
     display: none;
   }
   .brand {
+    font-size: 16px;
+    gap: 7px;
+  }
+}
+@media (max-width: 355px) {
+  .topbar-inner {
+    width: 92%;
+    gap: 2px;
+  }
+  .brand {
     font-size: 15px;
-    gap: 6px;
+    gap: 5px;
+  }
+  .brand :deep(.auriga-mark) {
+    width: 28px;
+    height: 28px;
+  }
+  .actions :deep(.nav-btn.el-button) {
+    padding-inline: 5px;
+  }
+  .user-chevron {
+    display: none;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .topbar-inner {
+    padding-block: 8px;
+  }
+  .portal-main {
+    padding-block: 8px 20px;
   }
 }
 </style>

@@ -106,6 +106,41 @@ it.each(['beta', 'missing', 'failure', 'wrong-platform', 'wrong-channel'])(
   },
 );
 
+it('重试后平台没有版本，另一平台仍在请求时不保留空的下载区', async () => {
+  const missing = new ApiError({
+    title: 'Missing',
+    status: 404,
+    code: 'common.not_found',
+  });
+  let resolveLinux!: (value: typeof manifest) => void;
+  const pendingLinux = new Promise<typeof manifest>((resolve) => {
+    resolveLinux = resolve;
+  });
+  let failed = false;
+  api.get.mockImplementation(async (path: string) => {
+    if (path.includes('linux-x64')) return pendingLinux;
+    if (failed) throw missing;
+    failed = true;
+    throw new Error('offline');
+  });
+  const wrapper = mount(DesktopDownload, {
+    attachTo: document.body,
+    props: { variant: 'compact' },
+    global: { plugins: [createAurigaI18n('zh-CN')] },
+  });
+  await flushPromises();
+  expect(wrapper.get('section').isVisible()).toBe(true);
+  await wrapper.get('button').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('[data-platform]').exists()).toBe(false);
+  expect(wrapper.get('section').isVisible()).toBe(false);
+  resolveLinux({ ...manifest, platform: 'linux-x64' });
+  await flushPromises();
+  expect(wrapper.get('section').isVisible()).toBe(true);
+  expect(wrapper.get('a').text()).toBe('下载 Linux x64 版');
+  wrapper.unmount();
+});
+
 it('Windows 正式版返回 503 时不查询公测，重试后重新判断渠道', async () => {
   let recovered = false;
   api.get.mockClear();
