@@ -3074,16 +3074,17 @@ async function launchLocked({
     () => processTreeModule.primeStartupProbe?.(initial.dataHome),
     { optional: true },
   );
-  const initialManifest = await track('release_verify', async () => {
-    const manifest = await verifyPackageAsync(
-      versionDir(root, initial.current),
-      { trees: false },
-    );
-    if (manifest.id !== initial.current)
-      throw new Error('installed release does not match its version pointer');
-    log.setVersion(manifest.bundleVersion);
-    return manifest;
-  });
+  const verifyActive = (id, label = 'installed') =>
+    track('release_verify', async () => {
+      const manifest = await verifyPackageAsync(versionDir(root, id), {
+        trees: false,
+      });
+      if (manifest.id !== id)
+        throw new Error(label + ' release does not match its version pointer');
+      log.setVersion(manifest.bundleVersion);
+      return manifest;
+    });
+  const initialManifest = await verifyActive(initial.current);
   await track('ntfs_check', () => assertNTFS(initial.dataHome));
   const { tree, writers, owner } = await track('guardian_prepare', () => {
     const tree = new ProcessTree(initial.dataHome);
@@ -3119,8 +3120,15 @@ async function launchLocked({
     session = await track('singleton', () =>
       desktopSession(root, writers.staleSession),
     );
-    recover(root);
+    const recovered = recover(root);
     const current = readState(root);
+    if (!current) throw new Error('installation state missing');
+    // A repair can restore different contents under the same ID. Verify the
+    // recovered files before reading release defaults or applying any update.
+    const currentManifest =
+      recovered || current.current !== initial.current
+        ? await verifyActive(current.current)
+        : initialManifest;
     revokeForeignDataClaim(root, current.dataHome, current.dataOwner);
     cleanupDownloads(root);
     const { applyPending } = await import('./update.mjs');
@@ -3134,13 +3142,7 @@ async function launchLocked({
     const preUpdateFetch = createControlledFetch(
       sessionProxyConfig(preUpdateProxyStore),
       {},
-      boundSiteTrust(
-        root,
-        currentDir,
-        current.current === initial.current
-          ? initialManifest.bundleVersion
-          : undefined,
-      ),
+      boundSiteTrust(root, currentDir, currentManifest.bundleVersion),
     );
     const apply = async (verifiedCurrentManifest) => {
       const finish = log.start('pending_update');
@@ -3217,23 +3219,15 @@ async function launchLocked({
         return false;
       }
     };
-    const updatedBeforeLaunch = await apply(initialManifest);
+    const updatedBeforeLaunch = await apply(currentManifest);
     if (control?.requested) return 0;
     const state = readState(root);
     const dir = versionDir(root, state.current);
     const switched = updatedBeforeLaunch || state.current !== initial.current;
-    // Only re-verify if an update transaction actually switched versions.
-    const activeManifest = switched
-      ? await track('release_verify', async () => {
-          const manifest = await verifyPackageAsync(dir, { trees: false });
-          if (manifest.id !== state.current)
-            throw new Error(
-              'updated release does not match its version pointer',
-            );
-          log.setVersion(manifest.bundleVersion);
-          return manifest;
-        })
-      : initialManifest;
+    const activeManifest =
+      updatedBeforeLaunch || state.current !== current.current
+        ? await verifyActive(state.current, 'updated')
+        : currentManifest;
     syncBundledUacConfig(profileDir(state.dataHome), dir);
     await track('guardian_prepare', async () => {
       if (switched) {
