@@ -137,8 +137,8 @@ const hints: Record<string, [string, string]> = {
     'Installed but inactive. Check component errors in Status or contact the author.',
   ],
   plugin_version_mismatch: [
-    '升级未生效。请刷新并核对本机版本。',
-    'Upgrade failed. Refresh and check the installed version.',
+    '版本不符。请刷新核对后重试。',
+    'Version mismatch. Refresh, check and retry.',
   ],
   guardian_lease_expired: [
     '守护器租约已过期，共享技能未激活。请刷新在线授权并同步，或重启桌面端。',

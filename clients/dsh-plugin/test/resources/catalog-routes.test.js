@@ -6,6 +6,7 @@ import { createResourceHandler } from './broker-fixture.js';
 import { catalogFixture } from './catalog-fixture.js';
 import { createPrivateSkills } from '../../src/resources/private-skills.js';
 import { parseStrictJson } from '../../src/resources/json.js';
+import { resourceHost } from '../../src/resources/host.js';
 function response() {
   return {
     status: 0,
@@ -83,6 +84,117 @@ test('catalog mutations require native admission, runtime admission, same-origin
   await native(request(input), rejected);
   assert.equal(rejected.status, 401);
 });
+for (const [code, reason] of [
+  ['ERR_PNPM_NO_OFFLINE_META', 'plugin_install_offline_metadata'],
+  ['ERR_PNPM_NO_OFFLINE_TARBALL', 'plugin_install_offline_archive'],
+]) {
+  test(
+    'desktop catalog reloads a deferred failure for ' + code,
+    { timeout: 15000 },
+    async (t) => {
+      const f = catalogFixture(t, undefined, { kind: 'plugin' });
+      const done = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      let calls = 0;
+      let trace;
+      const pluginHost = resourceHost({
+        get: () => ({
+          listBundles: async () => [],
+          async installBundle(_spec, { requestId }) {
+            calls++;
+            trace = requestId.replaceAll('-', '');
+            await release.promise;
+            const output =
+              '[' +
+              code +
+              '] fixture-directory\r\nAuriga Desktop pnpm diagnostic: mode=market-offline';
+            return {
+              application: 'failed',
+              error: { code: 'operation-error', diagnostic: output },
+              packageResult: { kind: 'unknown', exitCode: 1, output },
+            };
+          },
+        }),
+      });
+      const makeService = () =>
+        catalogService({
+          ...f,
+          host: {},
+          privateSkills: {},
+          pluginHost,
+          invalidateInventory: done.resolve,
+        });
+      const service = makeService();
+      const route = catalogRoutes({ ...f, service: () => service });
+      const accepted = response();
+      try {
+        await route(
+          request({
+            packageId: f.packageId,
+            versionId: f.versionId,
+            action: 'install',
+            revision: 0,
+            key: 'offline-install',
+          }),
+          accepted,
+        );
+        assert.equal(accepted.status, 202);
+        assert.equal(JSON.parse(accepted.body).accepted, true);
+        assert.ok(service.pluginOperation());
+      } finally {
+        release.resolve();
+      }
+      // Wait for the actual background queue, not a fixed delay.
+      await done.promise;
+      assert.equal(service.pluginOperation(), null);
+      assert.equal(f.getRow().state, 'failed');
+      assert.equal(f.getRow().report.errorCode, 'resource.apply_failed');
+      assert.equal(f.getRow().pluginFailure, undefined);
+      assert.match(trace, /^[a-f0-9]{32}$/);
+
+      const read = async () => {
+        const fresh = makeService();
+        const list = catalogRoutes({ ...f, service: () => fresh });
+        const res = response();
+        await list(
+          {
+            method: 'GET',
+            url: '/auriga/resources/catalog/installations',
+            headers: {},
+          },
+          res,
+        );
+        assert.equal(res.status, 200);
+        assert.doesNotMatch(res.body, /fixture-directory|pnpm diagnostic/);
+        const { items } = JSON.parse(res.body);
+        assert.equal(items.length, 1);
+        return items[0];
+      };
+      const row = await read();
+      assert.equal(row.state, 'failed');
+      assert.equal(row.installationRevision, f.getRow().installationRevision);
+      assert.deepEqual(row.pluginFailure, {
+        reason,
+        stage: 'plugin',
+        detail: code,
+        trace_id: trace,
+      });
+      // A new selection must not inherit the diagnostic from this attempt.
+      const prev = f.getRow();
+      f.setRow({
+        ...prev,
+        installationRevision: prev.installationRevision + 1,
+        resource: {
+          ...prev.resource,
+          installationRevision: prev.installationRevision + 1,
+        },
+      });
+      assert.equal((await read()).pluginFailure, undefined);
+      assert.equal(calls, 1);
+    },
+  );
+}
+
 test('overwrite confirmation requires exact semver on an explicit upgrade', async (t) => {
   const f = catalogFixture(t);
   const calls = [];

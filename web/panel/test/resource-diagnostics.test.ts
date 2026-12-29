@@ -85,6 +85,14 @@ describe('pluginFailureHeadline', () => {
 });
 
 describe('fine-grained diagnostics and repair hints', () => {
+  it('keeps the version mismatch and retry instruction in both languages', () => {
+    const mismatch = new ResourceDiagnosticError('plugin_version_mismatch');
+    expect(resourceErrorMessage(mismatch, false)).toMatch(/版本不符.*重试/);
+    expect(resourceErrorMessage(mismatch, true)).toMatch(
+      /version mismatch.*retry/i,
+    );
+  });
+
   it('renders localized messages for granular verification and timeout reasons', () => {
     for (const reason of [
       'clock_skew',
