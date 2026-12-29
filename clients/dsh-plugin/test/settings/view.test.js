@@ -42,6 +42,45 @@ const signedIn = {
   models: { available: false },
 };
 
+for (const locale of ['zh', 'en'])
+  test(
+    'settings explains why a signed-out connection cannot be tested: ' + locale,
+    async (t) => {
+      const writes = [];
+      const f = harness(async (url, init = {}) => {
+        if (init.body) writes.push(url.split('/').slice(-2).join('/'));
+        if (url.endsWith('/settings/test'))
+          return Response.json({ reachable: false, reason: 'loginRequired' });
+        if (url.endsWith('/uac/status'))
+          return Response.json({ available: false });
+        if (url.endsWith('/shell/status'))
+          return Response.json({
+            loggedIn: false,
+            connected: false,
+            platform: 'signed_out',
+          });
+        return Response.json(settings);
+      }, locale);
+      t.after(() => f.dispose());
+      f.render();
+      await setImmediate();
+      const action = button(
+        f.render(),
+        locale === 'zh' ? '测试连接' : 'Test connection',
+      );
+      assert.ok(action && !action.props.disabled);
+      await action.props.onClick();
+      await setImmediate();
+      const result = text(f.render());
+      assert.deepEqual(writes, ['settings/test']);
+      assert.match(
+        result,
+        locale === 'zh' ? /请先登录云平台/ : /Sign in to the platform/,
+      );
+      assert.doesNotMatch(result, /总部不可达|Platform unreachable/);
+    },
+  );
+
 const accountPanel = (tree) =>
   nodes(tree).find((n) => n.props['data-settings-panel'] === 'account');
 
