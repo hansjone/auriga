@@ -64,8 +64,8 @@ const hints: Record<string, [string, string]> = {
     'Platform unavailable. Sign in again and refresh.',
   ],
   installer_unavailable: [
-    '安装组件未就绪。请更新客户端，重开 Auriga 后刷新。',
-    'Installer unavailable. Update the client, reopen Auriga and refresh.',
+    '安装组件未就绪。请更新并重启客户端。',
+    'Installer unavailable. Update and restart the client.',
   ],
   unauthenticated: [
     '登录已失效，请重新登录后刷新。',
@@ -80,16 +80,16 @@ const hints: Record<string, [string, string]> = {
     'Resource or request format is invalid. Refresh or ask an admin to check versions.',
   ],
   not_found: [
-    '此资源或版本已不可用，请刷新资源市场。',
-    'This resource or version is no longer available. Refresh the market.',
+    '资源或版本不可用，请刷新市场。',
+    'Resource or version unavailable. Refresh the market.',
   ],
   rate_limited: [
     '请求过于频繁，请稍后手动刷新。',
     'Too many requests. Wait, then refresh manually.',
   ],
   apply_failed: [
-    '本机应用资源失败。请刷新确认状态并查看诊断日志。',
-    'Could not apply the resource locally. Refresh and check client logs.',
+    '本机操作失败。请刷新并查看诊断日志。',
+    'Local operation failed. Refresh and check logs.',
   ],
   plugin_install_network: [
     '依赖下载失败，请检查安装源和代理。',
@@ -98,6 +98,14 @@ const hints: Record<string, [string, string]> = {
   plugin_install_timeout: [
     '安装超时，请检查网络。',
     'Install timed out. Check your connection.',
+  ],
+  plugin_install_offline_metadata: [
+    '离线缓存缺少依赖信息。请管理员补齐后重试。',
+    'Missing dependency metadata in the offline cache. Ask an admin to restore it.',
+  ],
+  plugin_install_offline_archive: [
+    '离线缓存缺少依赖安装包。请管理员补齐后重试。',
+    'Missing dependency archive in the offline cache. Ask an admin to restore it.',
   ],
   plugin_install_dependency: [
     '安装源缺少所需的依赖版本。',
@@ -118,19 +126,19 @@ const hints: Record<string, [string, string]> = {
   ],
   plugin_platform_incompatible: [
     '此插件不支持目标系统。',
-    'This plugin does not support the target operating system.',
+    'Unsupported operating system.',
   ],
   plugin_schema_invalid: [
-    '插件已写入，但配置 Schema 不兼容，DSH 激活失败。请联系作者检查 additionalProperties 等字段并修复发布。',
-    'DSH could not activate the installed plugin. Ask the author to fix the JSON schema and republish.',
+    '插件已写入，配置不兼容，DSH 激活失败。请作者修正 JSON Schema 后重新发布。',
+    'Installed but inactive. Ask the author to fix the JSON schema and republish.',
   ],
   plugin_activation_failed: [
-    '插件已写入，但 DSH 激活失败。请在「状态」页检查组件配置和启动错误，或联系作者。',
-    'DSH could not activate the installed plugin. Check component errors in Status or contact the author.',
+    '插件已写入，DSH 激活失败。请到“状态”页检查组件错误或联系作者。',
+    'Installed but inactive. Check component errors in Status or contact the author.',
   ],
   plugin_version_mismatch: [
-    '本机插件版本与目标不符，升级未生效。请刷新核对后重试。',
-    'The plugin upgrade did not apply. Refresh to check the installed version and retry.',
+    '升级未生效。请刷新并核对本机版本。',
+    'Upgrade failed. Refresh and check the installed version.',
   ],
   guardian_lease_expired: [
     '守护器租约已过期，共享技能未激活。请刷新在线授权并同步，或重启桌面端。',
@@ -174,8 +182,8 @@ const hints: Record<string, [string, string]> = {
     'Only @deepseek-ai/dsh* peer dependencies are supported.',
   ],
   internal_error: [
-    '操作未完成。请刷新确认状态，仍失败请提供关联编号给管理员查日志。',
-    'Refresh to check status. If the problem persists, give the trace ID to an admin to check logs.',
+    '操作未完成。请刷新核对状态，仍失败请将关联编号交给管理员。',
+    'Refresh to check status. If this persists, send the trace ID to an admin.',
   ],
 };
 export class ResourceDiagnosticError extends Error {

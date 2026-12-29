@@ -164,6 +164,117 @@ test('host-lock inspect/reclaim protects active locks, reclaims boot-changed sta
   }
 });
 
+test('nativePluginFailure reports only the offline code for failed desktop market installs', async () => {
+  const { nativePluginFailure } =
+    await import('../../src/resources/diagnostics.js');
+  const marker =
+    'Auriga Desktop pnpm diagnostic: mode=market-offline autoInstallPeers=false';
+  const local = 'private-fixture-directory';
+  for (const [code, reason] of [
+    ['ERR_PNPM_NO_OFFLINE_META', 'plugin_install_offline_metadata'],
+    ['ERR_PNPM_NO_OFFLINE_TARBALL', 'plugin_install_offline_archive'],
+  ]) {
+    const output =
+      'installing\r\n[' +
+      code +
+      '] ' +
+      local +
+      ' https://fixture.invalid/pkg\r\n' +
+      marker;
+    const err = nativePluginFailure(
+      {
+        application: 'failed',
+        error: { code: 'operation-error', diagnostic: output, stack: output },
+        packageResult: { exitCode: 1, kind: 'unknown', output },
+      },
+      'install',
+      'a'.repeat(32),
+    );
+    const events = [];
+    const result = diagnoseResource(err, 'host', (...args) =>
+      events.push(args),
+    );
+    const audit = recentResourceAudits(1)[0];
+    assert.deepEqual(result.body, {
+      code: 'resource.apply_failed',
+      reason,
+      stage: 'plugin',
+      trace_id: 'a'.repeat(32),
+      detail: code,
+    });
+    assert.equal(audit.reason, reason);
+    assert.equal(audit.detail, code);
+    assert.equal(err.rawStack, undefined);
+    assert.doesNotMatch(
+      JSON.stringify([result, events, audit]),
+      /private-fixture-directory|fixture\.invalid|pnpm diagnostic/,
+    );
+  }
+});
+
+test('nativePluginFailure keeps existing classifications outside exact offline failures', async () => {
+  const { nativePluginFailure } =
+    await import('../../src/resources/diagnostics.js');
+  const marker =
+    'Auriga Desktop pnpm diagnostic: mode=market-offline autoInstallPeers=false';
+  const code = '[ERR_PNPM_NO_OFFLINE_META] missing';
+  const pkg = { kind: 'unknown', exitCode: 1, output: code + '\n' + marker };
+  const outcome = { application: 'failed', packageResult: pkg };
+  for (const [patch, expected] of [
+    [{ output: code }, 'apply_failed'],
+    [
+      { output: code + '\n' + marker.replace('market-offline', 'standard') },
+      'apply_failed',
+    ],
+    [
+      {
+        output:
+          code +
+          '\n' +
+          marker.replace('market-offline', 'market-offline-other'),
+      },
+      'apply_failed',
+    ],
+    [{ output: 'unexpected ' + pkg.output }, 'apply_failed'],
+    [{ output: pkg.output.replace('_META]', '_META_SUFFIX]') }, 'apply_failed'],
+    [{ output: 1 }, 'apply_failed'],
+    [{ exitCode: 0 }, 'apply_failed'],
+    [{ kind: 'integrity' }, 'signature_invalid'],
+    [{ kind: 'permission' }, 'plugin_install_permission'],
+    [{ ok: true }, 'plugin_activation_failed'],
+  ]) {
+    const err = nativePluginFailure(
+      { ...outcome, packageResult: { ...pkg, ...patch } },
+      'install',
+    );
+    assert.equal(err.reason, expected);
+    assert.doesNotMatch(
+      err.detail || '',
+      /ERR_PNPM_NO_OFFLINE|pnpm diagnostic/,
+    );
+  }
+  assert.equal(nativePluginFailure(outcome, 'remove').reason, 'apply_failed');
+  assert.equal(
+    nativePluginFailure({ ...outcome, application: 'cancelled' }, 'install')
+      .reason,
+    'plugin_install_cancelled',
+  );
+  assert.equal(
+    nativePluginFailure(
+      { ...outcome, error: { code: 'schema-invalid' } },
+      'install',
+    ).reason,
+    'plugin_schema_invalid',
+  );
+  assert.equal(
+    nativePluginFailure(
+      { ...outcome, error: { code: 'incompatible-version' } },
+      'install',
+    ).reason,
+    'plugin_install_incompatible',
+  );
+});
+
 test('nativePluginFailure classifies schema, activation, version mismatch and thrown errors without leaking raw text', async () => {
   const { nativePluginFailure } =
     await import('../../src/resources/diagnostics.js');

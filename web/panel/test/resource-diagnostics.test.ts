@@ -3,8 +3,47 @@ import {
   diagnosticRepairHint,
   pluginFailureHeadline,
   resourceErrorMessage,
+  resourceResponseError,
   ResourceDiagnosticError,
 } from '../src/resource-diagnostics';
+
+it.each([
+  [
+    'plugin_install_offline_metadata',
+    'ERR_PNPM_NO_OFFLINE_META',
+    '依赖信息',
+    'dependency metadata',
+  ],
+  [
+    'plugin_install_offline_archive',
+    'ERR_PNPM_NO_OFFLINE_TARBALL',
+    '依赖安装包',
+    'dependency archive',
+  ],
+])(
+  'localizes a recorded %s with only its short code and trace ID',
+  async (reason, detail, zh, en) => {
+    const trace_id = 'a'.repeat(32);
+    const failure = await resourceResponseError(
+      Response.json(
+        { code: 'resource.apply_failed', reason, trace_id, detail },
+        { status: 503 },
+      ),
+    );
+    for (const [english, text] of [
+      [false, zh],
+      [true, en],
+    ] as const) {
+      const message = resourceErrorMessage(failure, english);
+      expect(message).toContain(text);
+      expect(message).toContain(trace_id);
+      expect(message).toContain(detail);
+      expect(pluginFailureHeadline(failure, english)).toBe(
+        english ? 'Install failed' : '安装失败',
+      );
+    }
+  },
+);
 
 describe('pluginFailureHeadline', () => {
   it.each([

@@ -551,6 +551,44 @@ async function openLocalPlugin(
   return { inspect, wrapper };
 }
 
+it.each([
+  [
+    'plugin_install_offline_metadata',
+    'ERR_PNPM_NO_OFFLINE_META',
+    'dependency metadata',
+  ],
+  [
+    'plugin_install_offline_archive',
+    'ERR_PNPM_NO_OFFLINE_TARBALL',
+    'dependency archive',
+  ],
+])(
+  'shows %s and its code in the plugin status view without a native bundle',
+  async (reason, detail, hint) => {
+    const trace_id = 'a'.repeat(32);
+    const failed = {
+      ...installation(packA.id, id(4), '@example/a'),
+      pluginObservation: undefined,
+      state: 'failed',
+      pluginFailure: { reason, stage: 'plugin', trace_id, detail },
+    };
+    const { wrapper } = await openLocalPlugin(
+      [failed],
+      '@example/a',
+      { localResources: [] },
+      '@example/a',
+      async () => null,
+    );
+    const status = wrapper.get('.native-plugin-status');
+    expect(status.text()).toContain(hint);
+    expect(status.text()).toContain(trace_id);
+    expect(
+      wrapper.get('.native-plugin-status pre.native-plugin-error').text(),
+    ).toBe(detail);
+    expect(status.text().split(detail)).toHaveLength(2);
+  },
+);
+
 it.each(['missing', 'error'])(
   'keeps incompatible version details when native inspect is %s',
   async (mode) => {
