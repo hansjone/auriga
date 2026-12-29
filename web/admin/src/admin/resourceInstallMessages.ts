@@ -40,6 +40,7 @@ export const installMessages = {
     installChanged: '筛选条件已更改，按回车或点击“筛选”查看申请。',
     installRejectHint: '申请人可在资源市场看到驳回理由，请勿填写内部信息。',
     installAll: '全部状态',
+    installShowAll: '查看全部状态',
     installNone: '没有符合条件的安装申请。',
     installReason: '申请理由',
     installDecision: '处理结果',
@@ -47,6 +48,11 @@ export const installMessages = {
     installApprove: '批准',
     installRevoke: '撤销授权',
     installRevokeHint: '只撤销此次申请产生的个人授权。其他独立授权仍有效。',
+    installPluginLocal:
+      '安装授权被撤销或到期后，已安装的桌面插件不会自动停用或卸载。成员可在本机管理插件。',
+    installGrantScope:
+      '同一资源包的其他版本如果所需权限未超出本次申请，也可使用这项授权。',
+    installNoExpiry: '未设置到期时间，授权不会自动到期。',
     installOwn: '不能处理自己的申请',
     installExpiry: '授权到期时间（可选，本地时间）',
     installUntil: '有效至 {time}',
@@ -102,6 +108,7 @@ export const installMessages = {
     installRejectHint:
       'The applicant can see the rejection reason in the marketplace. Leave out internal information.',
     installAll: 'All statuses',
+    installShowAll: 'View all statuses',
     installNone: 'No installation requests match these filters.',
     installReason: 'Request reason',
     installDecision: 'Decision',
@@ -110,6 +117,12 @@ export const installMessages = {
     installRevoke: 'Revoke access',
     installRevokeHint:
       'This only revokes the grant from this request. Other grants remain valid.',
+    installPluginLocal:
+      'Revocation or expiry does not automatically disable or uninstall a desktop plugin. Members can manage installed plugins on their device.',
+    installGrantScope:
+      'This grant also covers other versions of the same package that require no additional permissions.',
+    installNoExpiry:
+      'Without an end date, this grant does not expire automatically.',
     installOwn: 'You cannot act on your own request',
     installExpiry: 'Access expires (optional, local time)',
     installUntil: 'Valid until {time}',
