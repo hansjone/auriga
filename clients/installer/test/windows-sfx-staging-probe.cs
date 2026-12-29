@@ -46,8 +46,18 @@ static class SfxStagingProbe
     }
 
     // These options never call RunProbe, PrepareUpgrade or any installation API.
+    static void ProbeRemovedRecoverySwitch()
+    {
+        foreach (string arg in new[] { "-RecoverPluginProfile", "-recoverpluginprofile:$true", "-RecoverPluginProfile:1", "--recover-plugin-profile=true" })
+            Expect(Setup.RequestsPluginRecovery(new[] { "/VERYSILENT", arg }), "Missed retired recovery request " + arg);
+        foreach (string arg in new[] { "-RecoverPluginProfile:$false", "-RecoverPluginProfile:False", "-RecoverPluginProfile:0", "--recover-plugin-profile=false", "-RecoverPluginProfileExtra", @"-InstallDir:C:\path\-RecoverPluginProfile" })
+            Expect(!Setup.RequestsPluginRecovery(new[] { arg }), "Unexpected recovery request " + arg);
+        Expect(!Setup.RequestsPluginRecovery(new string[0]), "Normal install blocked");
+    }
+
     static void ProbeIntegrityLogic()
     {
+        ProbeRemovedRecoverySwitch();
         foreach (int rid in new int[] { -1, 0, 4096, 8191 })
             ProbeIntegrityDecision(() => rid, false, null);
         foreach (int rid in new int[] { 8192, 8448, 12288, 16384 })
@@ -86,6 +96,7 @@ static class SfxStagingProbe
         // Opt into modern System.IO before any path API caches Framework 4 defaults.
         // Calling tray/upgrade probes first leaves \\?\ existence checks unreliable.
         Setup.ConfigurePaths();
+        ProbeRemovedRecoverySwitch();
         ProbeTrayStop();
         ProbeUpgradeOrdering();
         string originalTemp = Environment.GetEnvironmentVariable("TEMP");
