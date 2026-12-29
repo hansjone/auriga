@@ -57,15 +57,22 @@ it('公共产品首页显示公开版本与下载入口', async () => {
   });
   vi.stubGlobal('fetch', get);
   const { view } = await landing();
-  expect(view.text()).toContain('0.1.0');
-  expect(view.text()).toContain('下载 Windows 版');
+  expect(view.text()).not.toContain('0.1.0');
+  expect(view.get('.download-button').text()).toBe('下载 Windows 版');
+  expect(view.get('.landing-brand').text()).toBe('Auriga DSH');
   expect(view.get('h1').text()).toBe('探索未至之境');
+  expect(view.get('.hero-sub').text()).toBe('仰望星空时，我们也在回望时间');
   expect(
     view
       .find('figure, article, footer, .capabilities, .product-preview')
       .exists(),
   ).toBe(false);
   expect(view.get('.sign-in').attributes('href')).toBe('/login');
+  expect(view.findAll('a[href="/login"]')).toHaveLength(1);
+  expect(view.get('header nav .sign-in').text()).toBe('登录');
+  expect(view.get('[data-platform="win-x64"] a').attributes('title')).toContain(
+    '0.1.0',
+  );
   expect(view.get('.download-button').attributes('href')).toBe(
     '/api/resource/v1/desktop/packages/4',
   );
@@ -89,10 +96,20 @@ it.each([401, 403])(
     expect(view.get('.sign-in').attributes('href')).toBe('/login');
     expect(view.find('.download-button').exists()).toBe(false);
     expect(view.find('.retry-btn').exists()).toBe(false);
-    expect(view.text()).toContain('Windows · 暂未开放下载');
-    expect(view.text()).toContain('Linux x64 · 暂未开放下载');
+    for (const [platform, name] of [
+      ['win-x64', 'Windows'],
+      ['linux-x64', 'Linux x64'],
+    ]) {
+      const message = view.get(`[data-platform="${platform}"] [role=status]`);
+      expect(message.get('strong').text()).toBe(name);
+      expect(message.get('span').text()).toBe('暂未开放下载');
+    }
     await view.get('button.language').trigger('click');
     expect(view.text()).toContain('Downloads unavailable');
+    expect(view.get('header nav .sign-in').text()).toBe('Sign in');
+    expect(view.get('.hero-sub').text()).toBe(
+      'To look at the stars is to look back in time',
+    );
     get.mockImplementation(async () => failed(401));
     await expect(apiClient.get('/api/iam/v1/me')).rejects.toMatchObject({
       status: 401,
@@ -115,12 +132,14 @@ it('一个平台的公测版未开放时另一个平台仍可下载', async () =
   expect(
     view.get('[data-platform="win-x64"] .download-button').attributes('href'),
   ).toBe('/api/resource/v1/desktop/packages/4');
-  expect(view.text()).toContain('Linux x64 · 暂未开放下载');
+  expect(
+    view.get('[data-platform="linux-x64"] [role=status]').text(),
+  ).toContain('暂未开放下载');
   expect(view.findAll('.download-button')).toHaveLength(1);
   view.unmount();
 });
 
-it('稳定版缺失时按平台回退到公测版，未发布的系统保留空状态', async () => {
+it('稳定版缺失时按平台回退到公测版，隐藏未发布的系统', async () => {
   const get = vi.fn(async (url: string) => {
     const query = new URL(url, globalThis.location.href).searchParams;
     if (query.get('platform') === 'win-x64' && query.get('channel') === 'beta')
@@ -131,8 +150,9 @@ it('稳定版缺失时按平台回退到公测版，未发布的系统保留空�
   const { view, navigate } = await landing();
   expect(navigate).not.toHaveBeenCalled();
   expect(get).toHaveBeenCalledTimes(4);
-  expect(view.text()).toContain('下载 Windows 公测版');
-  expect(view.text()).toContain('Linux x64 · 暂无可用版本');
+  expect(view.get('.download-button').text()).toBe('下载 Windows 公测版');
+  expect(view.find('[data-platform="linux-x64"]').exists()).toBe(false);
+  expect(view.text()).not.toContain('暂无可用版本');
   expect(view.findAll('.download-button')).toHaveLength(1);
   view.unmount();
 });

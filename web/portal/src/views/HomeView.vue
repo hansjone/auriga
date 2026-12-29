@@ -229,10 +229,13 @@ async function logout() {
         </nav>
       </div>
     </header>
-    <main class="portal-main">
+    <div class="portal-main">
       <div v-if="logoutFailed" class="alert-banner" role="alert">
         {{ portalT('logoutFailed') }}
       </div>
+      <p v-if="loading && !me" class="loading-status" role="status">
+        {{ portalT('entryLoading') }}
+      </p>
       <div v-if="loadError" class="auriga-glass error-card">
         <p class="error-text" role="alert">{{ t('errors.unknown') }}</p>
         <ElButton type="primary" @click="loadMe">{{
@@ -241,12 +244,15 @@ async function logout() {
       </div>
       <template v-if="me">
         <CloudAgentList v-if="!signingOut" />
-        <section class="downloads-row">
-          <h2>{{ portalT('desktopTitle') }}</h2>
-          <DesktopDownload class="downloads" variant="compact" />
-        </section>
+        <DesktopDownload
+          class="downloads-row"
+          variant="compact"
+          aria-labelledby="desktop-title"
+        >
+          <h2 id="desktop-title">{{ portalT('desktopTitle') }}</h2>
+        </DesktopDownload>
       </template>
-    </main>
+    </div>
   </div>
 </template>
 
@@ -257,26 +263,28 @@ async function logout() {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background:
-    radial-gradient(ellipse at 65% 0, #132b46, transparent 55%), #080f1b;
-  --auriga-text: #edf4fe;
-  --auriga-muted: #acbfd7;
-  --portal-row-bg: linear-gradient(110deg, #14263c, #101c2e);
-  --portal-row-border: #314762;
-  --portal-link: #98c4ff;
-  --portal-ready: #68e2bf;
+  background: #08121f;
+  --auriga-text: #f2f8ff;
+  --auriga-muted: #a6b9cd;
+  --portal-row-bg: #101e2e;
+  --portal-row-border: #26394d;
+  --portal-link: #8ce4e0;
+  --portal-ready: #68ebc6;
   --portal-personal: #8cc5eb;
+  --portal-action: #68ebdb;
+  --portal-action-text: #07342e;
 }
 .shell.light {
-  background:
-    radial-gradient(ellipse at 65% 0, #deecfa, transparent 55%), #f2f6fb;
-  --auriga-text: #172d40;
-  --auriga-muted: #526b80;
+  background: #f4f7fa;
+  --auriga-text: #132b40;
+  --auriga-muted: #50667b;
   --portal-row-bg: #fff;
-  --portal-row-border: #cfdfed;
-  --portal-link: #235f99;
-  --portal-ready: #136b59;
+  --portal-row-border: #d8e2eb;
+  --portal-link: #086861;
+  --portal-ready: #097158;
   --portal-personal: #1e5b8a;
+  --portal-action: #08736a;
+  --portal-action-text: #fff;
 }
 .topbar {
   position: sticky;
@@ -291,9 +299,9 @@ async function logout() {
   background: rgba(248, 251, 255, 0.8);
 }
 .topbar-inner {
-  max-width: 1120px;
+  width: min(920px, 90%);
   margin: 0 auto;
-  padding: 0.85rem 2rem;
+  padding: 0.85rem 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -398,11 +406,15 @@ async function logout() {
 .portal-main {
   position: relative;
   z-index: 1;
-  width: min(808px, 90%);
-  margin: clamp(42px, 10vh, 100px) auto 3rem;
+  width: min(920px, 90%);
+  margin: clamp(28px, 6vh, 72px) auto 3rem;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 2rem;
+}
+.loading-status {
+  margin: 0;
+  color: var(--auriga-muted);
 }
 .alert-banner {
   padding: 0.85rem 1.15rem;
@@ -424,34 +436,20 @@ async function logout() {
   color: var(--auriga-danger);
   font-size: var(--auriga-font-md);
 }
-.downloads-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  border-top: 1px solid var(--auriga-border);
-  padding-top: 1rem;
-  margin-top: 0.75rem;
-}
 .downloads-row h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 1.4;
   font-weight: 600;
-  flex-shrink: 0;
   color: var(--auriga-text);
 }
-.downloads {
-  min-width: 0;
-}
 @media (max-width: 760px) {
-  .downloads-row {
-    display: block;
-  }
-  .downloads-row h2 {
-    margin-bottom: 0.5rem;
+  .portal-main {
+    margin-top: 24px;
+    gap: 24px;
   }
   .topbar-inner {
-    padding: 0.7rem 1rem;
+    padding: 0.7rem 0;
     gap: 4px;
   }
   .actions {

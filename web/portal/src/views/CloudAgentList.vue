@@ -125,9 +125,10 @@ onMounted(refresh);
       <p>{{ t('empty') }}</p>
     </div>
 
-    <ul v-else class="agent-list">
+    <ul v-else class="agent-list" :class="{ solo: items.length === 1 }">
       <li v-for="agent in items" :key="agent.instanceId" class="agent-item">
         <div
+          v-if="items.length > 1"
           class="agent-icon"
           :class="agent.mode === 'shared' ? 'is-shared' : 'is-personal'"
           aria-hidden="true"
@@ -155,9 +156,26 @@ onMounted(refresh);
             <span class="status" :class="{ ready: agent.status === 'ready' }">
               {{ t(agent.status) }}
             </span>
-            <span>{{
-              t(agent.mode === 'shared' ? 'shared' : 'personal')
-            }}</span>
+            <span class="access-mode">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <circle cx="9" cy="8" r="3.5" />
+                <path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1" />
+                <path
+                  v-if="agent.mode === 'shared'"
+                  d="M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5a5 5 0 0 1 3.5 4.8v.7"
+                />
+              </svg>
+              {{ t(agent.mode === 'shared' ? 'shared' : 'personal') }}</span
+            >
           </div>
         </div>
 
@@ -167,11 +185,28 @@ onMounted(refresh);
           type="primary"
           :aria-label="t('enter') + ' ' + agent.name"
           :disabled="agent.status !== 'ready' || opening.has(agent.instanceId)"
+          :aria-busy="opening.has(agent.instanceId)"
           @click="open(agent)"
         >
           <span>{{
             t(opening.has(agent.instanceId) ? 'opening' : 'enter')
           }}</span>
+          <svg
+            v-if="agent.status === 'ready' && !opening.has(agent.instanceId)"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="1.9"
+            aria-hidden="true"
+          >
+            <path
+              d="M14 4h6v6m0-6L10 14M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"
+            />
+          </svg>
         </ElButton>
 
         <p v-if="failures.has(agent.instanceId)" class="row-alert" role="alert">
@@ -180,7 +215,36 @@ onMounted(refresh);
       </li>
     </ul>
     <details v-if="!loading && !error" class="workspace-recovery">
-      <summary>{{ t('reconnectTitle') }}</summary>
+      <summary>
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="10" cy="10" r="8" />
+          <path d="M7.7 7.7a2.3 2.3 0 1 1 3.7 1.8Q10 10.5 10 11.5m0 2.4v.1" />
+        </svg>
+        {{ t('reconnectTitle') }}
+        <svg
+          class="caret"
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m4 6 4 4 4-4" />
+        </svg>
+      </summary>
       <p>{{ t('reconnectHelp') }}</p>
     </details>
   </section>
@@ -188,29 +252,48 @@ onMounted(refresh);
 
 <style scoped>
 .workspace-recovery {
-  margin-top: 1rem;
-  font-size: var(--auriga-font-md);
+  margin-top: 10px;
+  font-size: 13px;
   line-height: 1.65;
   overflow-wrap: anywhere;
+  color: var(--auriga-muted);
 }
 .workspace-recovery summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  gap: 7px;
+  min-height: 34px;
   cursor: pointer;
+  list-style: none;
+}
+.workspace-recovery summary::-webkit-details-marker {
+  display: none;
+}
+.workspace-recovery svg {
+  flex-shrink: 0;
+}
+.workspace-recovery[open] .caret {
+  transform: rotate(180deg);
+}
+.workspace-recovery[open] summary,
+.workspace-recovery summary:hover {
   color: var(--auriga-text);
 }
 .workspace-recovery p {
-  margin: 0.5rem 0 0;
-  color: var(--auriga-muted);
+  margin: 4px 0 0 24px;
   max-width: 46rem;
+  font-size: 14px;
 }
 .agent-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
-  margin-bottom: 1.25rem;
+  margin-bottom: 16px;
 }
 h1 {
-  font-size: clamp(21px, 4vw, 25px);
+  font-size: clamp(22px, 4vw, 26px);
   font-weight: 650;
   letter-spacing: -0.025em;
   line-height: 1.25;
@@ -219,7 +302,7 @@ h1 {
 }
 .refresh-btn,
 .refresh-btn:disabled {
-  padding: 0 4px;
+  padding: 0 8px;
   height: 36px;
   border: none;
   background: transparent;
@@ -257,7 +340,7 @@ h1 {
   gap: 0.7rem;
 }
 .skeleton-row {
-  height: 68px;
+  height: 94px;
   border-radius: 12px;
   border: 1px solid var(--auriga-border);
   background: linear-gradient(
@@ -329,17 +412,19 @@ h1 {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.7rem;
+  background: var(--portal-row-bg);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--portal-row-border);
 }
 .agent-item {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.5rem 1rem;
   align-items: center;
-  padding: 30px;
-  border-radius: 15px;
-  border: 1px solid var(--portal-row-border);
-  background: var(--portal-row-bg);
+  padding: 22px 26px;
+}
+.agent-item + .agent-item {
+  border-top: 1px solid var(--portal-row-border);
 }
 .agent-icon {
   display: grid;
@@ -364,7 +449,7 @@ h1 {
 }
 .agent-name {
   overflow-wrap: anywhere;
-  font-size: clamp(18px, 3vw, 21px);
+  font-size: 18px;
   font-weight: 600;
   line-height: 1.35;
   color: var(--auriga-text);
@@ -376,6 +461,11 @@ h1 {
   gap: 4px 16px;
   color: var(--auriga-muted);
   font-size: 14px;
+}
+.access-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .status {
   display: inline-flex;
@@ -402,23 +492,33 @@ h1 {
 }
 .open-btn {
   height: 42px;
-  padding: 0 19px;
-  border-radius: 8px;
+  padding: 0 18px;
+  border-radius: 9px;
   border: none;
-  background: #2860d8;
-  color: white;
+  background: var(--portal-action);
+  color: var(--portal-action-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+.open-btn svg {
+  margin-left: 9px;
 }
 .open-btn:hover:not(:disabled),
 .open-btn:focus-visible {
-  background: #1e51c0;
-  color: white;
+  background: var(--portal-action);
+  color: var(--portal-action-text);
+  filter: brightness(1.08);
 }
 .open-btn:disabled {
-  opacity: 0.72;
   background: var(--auriga-field-hover);
-  border-color: var(--auriga-border-strong);
   color: var(--auriga-muted);
   box-shadow: none;
+}
+.open-btn:focus-visible,
+.refresh-btn:focus-visible,
+.workspace-recovery summary:focus-visible {
+  outline: 2px solid var(--portal-link);
+  outline-offset: 4px;
 }
 .row-alert {
   grid-column: 1 / -1;
@@ -430,16 +530,84 @@ h1 {
   font-size: var(--auriga-font-sm);
 }
 
+.solo .agent-item {
+  --auriga-text: #fff;
+  --auriga-muted: #d4e2f4;
+  --portal-ready: #70f2c9;
+  --portal-action: #68ebdb;
+  --portal-action-text: #07342e;
+  --portal-link: #fff;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  align-content: center;
+  gap: 26px;
+  box-sizing: border-box;
+  min-height: 236px;
+  padding: 34px 42% 34px 40px;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, #051a32b3, #051a3266 48%, transparent 70%),
+    url('./observatory.webp') 77% 32% / cover no-repeat #071e38;
+  box-shadow: inset 0 0 0 1px #bce6ff26;
+}
+.solo .agent-info {
+  gap: 10px;
+  max-width: 100%;
+}
+.solo .agent-name {
+  font-size: clamp(22px, 3vw, 28px);
+}
+.solo .open-btn {
+  height: 44px;
+  padding: 0 22px;
+}
+.solo .open-btn:disabled {
+  background: #223952;
+}
+.solo .row-alert {
+  background: #321e2d;
+  color: #ffd4d7;
+}
 @media (max-width: 600px) {
   .agent-item {
     grid-template-columns: auto minmax(0, 1fr);
     padding: 20px;
+  }
+  .solo .agent-item {
+    padding: 24px;
+    min-height: 230px;
+    background-position:
+      center,
+      72% center;
+    background-image:
+      linear-gradient(90deg, #00172fee, #00172faa 44%, #00172f08 75%),
+      url('./observatory.webp');
+    align-content: space-between;
+  }
+  .solo .agent-info {
+    width: 66%;
+    text-shadow: 0 1px 5px #00172f;
+  }
+  .solo .agent-meta {
+    gap: 4px 10px;
+    font-size: 13px;
   }
   .open-btn {
     grid-column: 1 / -1;
     width: 100%;
     min-height: 40px;
     margin-top: 0.25rem;
+  }
+}
+@media (max-width: 360px) {
+  .agent-header {
+    gap: 4px;
+  }
+  h1 {
+    font-size: 20px;
+  }
+  .solo .agent-item {
+    padding: 20px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
