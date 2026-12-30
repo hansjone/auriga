@@ -31,6 +31,7 @@ public final class OrgService {
   private final M3Permissions m3Permissions;
   private final OrgUserEvents userEvents;
   private final OrgAudit audit;
+  final OrgDepartments departments;
   private final Clock clock;
   private final DeploymentAccess deploymentAccess;
   final EntryMonitor entryMonitor;
@@ -62,6 +63,7 @@ public final class OrgService {
                 : UUID.fromString(deploymentAccess.tenantId()));
     this.userEvents = new OrgUserEvents(events);
     this.audit = new OrgAudit(events);
+    this.departments = new OrgDepartments(this, userEvents, audit);
     this.clock = clock;
     this.deploymentAccess = deploymentAccess;
     this.entryMonitor = new EntryMonitor(clock);
@@ -268,7 +270,7 @@ public final class OrgService {
         own.containsAll(getEffectivePermissions(target).permissions()), "grant_exceeds_own", 403);
   }
 
-  private List<String> roleKeysOf(UUID accountId) {
+  List<String> roleKeysOf(UUID accountId) {
     Set<String> keys = new LinkedHashSet<>();
     keys.addAll(store.directRoleKeys(accountId));
     keys.addAll(store.groupRoleKeys(accountId));
@@ -449,6 +451,7 @@ public final class OrgService {
                   now,
                   m.offboardedAt());
           store.saveMember(updated);
+          departments.reconcile(accountId, actor);
           userEvents.disabled(accountId, reason, actor);
           return toMemberJson(updated);
         });
@@ -474,6 +477,7 @@ public final class OrgService {
                   null,
                   m.offboardedAt());
           store.saveMember(updated);
+          departments.reconcile(accountId, actor);
           userEvents.enabled(accountId, actor);
           return toMemberJson(updated);
         });
@@ -503,6 +507,7 @@ public final class OrgService {
                   m.disabledAt() == null ? now : m.disabledAt(),
                   now);
           store.saveMember(updated);
+          departments.reconcile(accountId, actor);
           userEvents.offboarded(accountId, handoverTo, reason, actor);
           return toMemberJson(updated);
         });
@@ -796,8 +801,25 @@ public final class OrgService {
   }
 
   public ObjectNode listGroupMembers(UUID groupId, int limit, String cursor) {
-    getGroup(groupId);
-    return listMembers(null, null, null, groupId, limit, cursor);
+    return store.tx(
+        () -> {
+          getGroup(groupId);
+          var result = listMembers(null, null, null, groupId, limit, cursor);
+          departments.annotate(groupId, result);
+          return result;
+        });
+  }
+
+  void changeDepartments(UUID groupId, List<UUID> ids, boolean link) {
+    store.tx(
+        () -> {
+          store.lockGroupHierarchy();
+          manualGroup(groupId);
+          UUID actor = requireActor();
+          ensureGrantAllowed(actor, null, groupId);
+          departments.change(groupId, ids, link, actor);
+          return null;
+        });
   }
 
   public void addGroupMember(UUID groupId, UUID accountId) {
@@ -812,7 +834,7 @@ public final class OrgService {
               .jdbc()
               .update(
                   "INSERT INTO group_member (id, tenant_id, group_id, account_id, created_at)"
-                      + " VALUES (?,?,?,?,?) ON CONFLICT (tenant_id, group_id, account_id) DO NOTHING",
+                      + " VALUES (?,?,?,?,?) ON CONFLICT (tenant_id, group_id, account_id) DO UPDATE SET manual=true",
                   UuidV7.next(),
                   store.tenantId(),
                   groupId,
@@ -833,6 +855,7 @@ public final class OrgService {
           store.lockGroupHierarchy();
           manualGroup(groupId);
           ensureGrantAllowed(requireActor(), null, groupId);
+          OrgError.require(!departments.managed(groupId, accountId), "conflict", 409);
           List<String> before = roleKeysOf(accountId);
           int n =
               store
@@ -1919,7 +1942,7 @@ public final class OrgService {
                         .jdbc()
                         .update(
                             "INSERT INTO group_member (id, tenant_id, group_id, account_id, created_at)"
-                                + " VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
+                                + " VALUES (?,?,?,?,?) ON CONFLICT (tenant_id,group_id,account_id) DO UPDATE SET manual=true",
                             UuidV7.next(),
                             store.tenantId(),
                             groupId,

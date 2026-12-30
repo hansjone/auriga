@@ -367,6 +367,48 @@ paths:
       responses:
         '204': { description: 已删除 }
         '409': { $ref: 'common.yaml#/components/responses/Conflict' }
+  /admin/groups/{groupId}/departments:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [groups]
+      operationId: listGroupDepartments
+      x-admin-only: true
+      x-permission: org.groups.read
+      description: 另需 org.members.read。返回已识别的公司部门、启用成员数及该组关联状态。按身份源和完整部门名区分。
+      responses:
+        '200':
+          description: 部门目录
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/GroupDepartment' } }
+                required: [items]
+    post:
+      tags: [groups]
+      operationId: changeGroupDepartments
+      x-admin-only: true
+      x-permission: org.groups.write
+      description: 另需 org.groups.read 和 org.members.read。原子关联或解除指定部门。关联应用于当前和此后经公司认证的成员，解除时保留手动和其他部门来源。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                linked: { type: boolean }
+                departmentIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: { $ref: 'common.yaml#/components/schemas/Uuid' }
+              required: [linked, departmentIds]
+      responses:
+        '204': { description: 已保存关联并同步成员 }
+        '409': { $ref: 'common.yaml#/components/responses/Conflict' }
   /admin/groups/{groupId}/members:
     parameters:
       - $ref: '#/components/parameters/GroupId'
@@ -929,6 +971,7 @@ components:
       type: object
       properties:
         id: { $ref: 'common.yaml#/components/schemas/Uuid' }
+        viaDepartment: { type: boolean, description: 分组成员列表中该成员当前符合部门关联，不能直接移出。 }
         displayName: { type: string }
         email: { type: string }
         memberType: { $ref: '#/components/schemas/MemberType' }
@@ -939,6 +982,15 @@ components:
         disabledAt: { type: string, format: date-time }
         offboardedAt: { type: string, format: date-time }
       required: [id, displayName, memberType, status, groupIds, roleKeys, createdAt]
+    GroupDepartment:
+      type: object
+      properties:
+        id: { $ref: 'common.yaml#/components/schemas/Uuid' }
+        providerId: { $ref: 'common.yaml#/components/schemas/Uuid' }
+        name: { type: string }
+        memberCount: { type: integer, minimum: 0 }
+        linked: { type: boolean }
+      required: [id, providerId, name, memberCount, linked]
     GroupInput:
       type: object
       properties:

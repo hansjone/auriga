@@ -153,12 +153,35 @@ final class UacWorker
       }
       count++;
     }
+    try {
+      projectDepartments();
+    } catch (RuntimeException e) {
+      LoggerFactory.getLogger(UacWorker.class)
+          .warn("UAC department projection deferred ({})", e.getClass().getSimpleName());
+    }
     if (uac.telemetry != null) {
       uac.telemetry.flushAudit();
       if (uac.telemetry.signals != null) uac.telemetry.signals.flush();
       uac.telemetry.clean();
     }
     return count;
+  }
+
+  // Run after login commits. Org verifies the employee binding and ignores replayed generations.
+  private void projectDepartments() {
+    var policy = hooks.get();
+    if (policy == null) return;
+    for (var row : store.tx(store::pendingDepartments)) {
+      if (row.employee() != null && row.department() != null && !row.department().isBlank()) {
+        policy.uacDepartment(
+            row.provider(),
+            row.account(),
+            row.employee(),
+            row.generation(),
+            row.department().strip());
+      }
+      store.tx(() -> store.departmentProjected(row.id()));
+    }
   }
 
   private void retireUnused() {
