@@ -11,6 +11,11 @@
   <dependencies>
     <dependency>
       <groupId>auriga</groupId>
+      <artifactId>org-api</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>auriga</groupId>
       <artifactId>audit-api</artifactId>
       <version>${project.version}</version>
     </dependency>

@@ -78,8 +78,9 @@ public class AuditRuntimeConfiguration {
   }
 
   @Bean
-  AuditController auditController(AuditStore store) {
-    return new AuditController(store);
+  AuditController auditController(
+      AuditStore store, ObjectProvider<auriga.org.api.MemberNames> members) {
+    return new AuditController(store, members.getIfAvailable());
   }
 
   @Bean
