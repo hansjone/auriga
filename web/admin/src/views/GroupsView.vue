@@ -20,12 +20,14 @@ import {
 import type { Member } from '@auriga/shared';
 import { ApiError, isApiError } from '@auriga/shared';
 import MemberPicker from '../admin/ui/MemberPicker.vue';
+import DepartmentPicker from '../admin/ui/DepartmentPicker.vue';
 import { useAdminI18n } from '../admin/messages';
 import {
   orgAdminApi,
   ORG_PAGE_LIMIT_MAX,
   ORG_PAGE_SIZE_OPTIONS,
   type Group,
+  type GroupDepartment,
   type GroupInput,
 } from '../admin/orgApi';
 import { useCursorList } from '../admin/useCursorList';
@@ -62,6 +64,7 @@ const selected = shallowRef<Group>();
 const detailLoading = ref(false);
 const detailTab = ref<'basic' | 'members'>('basic');
 const pickerOpen = ref(false);
+const departmentsOpen = ref(false);
 let detailVersion = 0;
 const editor = ref(false);
 const editTarget = shallowRef<Group>();
@@ -113,6 +116,7 @@ const {
 const memberPageIndex = computed(() => memberHistory.value.length + 1);
 
 function closePicker() {
+  departmentsOpen.value = false;
   pickerOpen.value = false;
   pickerReady.value = false;
   candidates.value = [];
@@ -292,6 +296,49 @@ function openPicker() {
 function denyPicker(message: string) {
   error.value = message;
   permissions.value = permissions.value.filter((p) => p !== 'org.members.read');
+}
+function openDepartments() {
+  if (!writableGroup.value || !canPickMembers.value || disabled.value) return;
+  error.value = '';
+  notice.value = '';
+  departmentsOpen.value = true;
+}
+function changeDepartments(
+  departments: GroupDepartment[],
+  linked: boolean,
+  names: string,
+) {
+  const group = selected.value;
+  if (
+    !group ||
+    !departmentsOpen.value ||
+    !canPickMembers.value ||
+    !writableGroup.value ||
+    disabled.value ||
+    !departments.length
+  )
+    return;
+  const prompt = linked
+    ? t('linkDepartmentConfirm', { names, group: group.name })
+    : t('unlinkDepartmentConfirm', { name: names, group: group.name });
+  access.ask(prompt, async () => {
+    if (
+      !canPickMembers.value ||
+      !writableGroup.value ||
+      selected.value?.id !== group.id
+    ) {
+      error.value = t('forbidden');
+      return;
+    }
+    await orgAdminApi.changeDepartments(group.id, {
+      departmentIds: departments.map((d) => d.id),
+      linked,
+    });
+    if (!access.isAlive()) return;
+    notice.value = t('departmentsSaved');
+    await afterWrite(group.id);
+    if (selected.value?.id === group.id) detailTab.value = 'members';
+  });
 }
 function addMembers() {
   const group = selected.value;
@@ -628,6 +675,13 @@ async function changeMemberPageSize(size: number) {
                 @click="openPicker"
                 >{{ t('addMember') }}</ElButton
               >
+              <ElButton
+                v-if="writableGroup"
+                :disabled="disabled || !canPickMembers"
+                @click="openDepartments"
+              >
+                {{ t('addByDepartment') }}
+              </ElButton>
             </template>
           </AdminTableToolbar>
           <p v-if="writableGroup && !canPickMembers" class="org-muted">
@@ -680,7 +734,11 @@ async function changeMemberPageSize(size: number) {
                 class-name="org-col-nowrap"
               >
                 <template #default="{ row }">
+                  <span v-if="row.viaDepartment" class="org-muted">{{
+                    t('viaDepartment')
+                  }}</span>
                   <button
+                    v-else
                     type="button"
                     class="org-link-btn org-link-btn--danger"
                     :disabled="disabled || membersLoading"
@@ -718,6 +776,15 @@ async function changeMemberPageSize(size: number) {
       </section>
     </AdminDetailDrawer>
 
+    <DepartmentPicker
+      v-if="departmentsOpen && selected && writableGroup && canPickMembers"
+      :group="selected"
+      :locked="locked"
+      :error="error"
+      @change="changeDepartments"
+      @denied="denyPicker"
+      @close="closePicker"
+    />
     <AdminFormDialog
       :open="pickerOpen && writableGroup && canPickMembers"
       :title="t('pickMemberTitle') + ' · ' + selected?.name"

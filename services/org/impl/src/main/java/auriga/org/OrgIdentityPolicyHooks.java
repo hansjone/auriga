@@ -51,6 +51,13 @@ public final class OrgIdentityPolicyHooks implements IdentityPolicyHooks {
   }
 
   @Override
+  public void uacDepartment(
+      UUID provider, UUID account, String employee, long generation, String department) {
+    org.departments.record(
+        provider, account, UacOrgPolicy.employee(employee), generation, department);
+  }
+
+  @Override
   public boolean canResumeVerifiedUacMember(UUID provider, String employee, UUID account) {
     return uac != null && uac.canResumeVerifiedMember(provider, employee, account);
   }

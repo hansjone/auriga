@@ -77,12 +77,143 @@ class OrgGroupHierarchyTest {
           store.jdbc().update("DELETE FROM role_binding WHERE tenant_id=?", TENANT);
           store.jdbc().update("DELETE FROM \"group\" WHERE tenant_id=?", TENANT);
           store.jdbc().update("DELETE FROM member WHERE tenant_id=?", TENANT);
+          store.jdbc().update("DELETE FROM department WHERE tenant_id=?", TENANT);
           insertMember(owner);
           bindRole(owner, OrgIds.ROLE_OWNER);
           svc.getEffectivePermissions(owner); // Commit catalog registration before racing writers.
           return null;
         });
     eventCount.set(0);
+  }
+
+  @Test
+  void departmentRuleFollowsFutureLoginsAndPreservesDirectMembership() {
+    UUID group = create("engineering", null);
+    UUID provider = UuidV7.next(), other = UuidV7.next();
+    UUID first = UuidV7.next(), future = UuidV7.next(), second = UuidV7.next();
+    var hooks = new OrgIdentityPolicyHooks(svc);
+    asActor(
+        owner,
+        () -> {
+          for (UUID account : List.of(first, future, second)) {
+            store.tx(
+                () -> {
+                  insertMember(account);
+                  return store
+                      .jdbc()
+                      .update(
+                          "INSERT INTO uac_employee_binding(id,tenant_id,provider_id,employee,account_id,verified_by,verified_at) VALUES(?,?,?,?,?,?,now())",
+                          UuidV7.next(),
+                          TENANT,
+                          account.equals(second) ? other : provider,
+                          account.toString(),
+                          account,
+                          owner);
+                });
+          }
+          hooks.uacDepartment(provider, first, "not-matched", 1, "Engineering");
+          assertTrue(svc.departments.list(group).path("items").isEmpty());
+          hooks.uacDepartment(provider, first, first.toString(), 1, "Engineering");
+          var dept = svc.departments.list(group).path("items").get(0);
+          UUID id = UUID.fromString(dept.path("id").asString());
+          assertEquals(1, dept.path("memberCount").asInt());
+          assertError(
+              "org.not_found",
+              () -> svc.changeDepartments(group, List.of(id, UuidV7.next()), true));
+          assertEquals(0, get(group).path("memberCount").asInt());
+          svc.changeDepartments(group, List.of(id), true);
+          svc.changeDepartments(group, List.of(id), true);
+          assertEquals(1, get(group).path("memberCount").asInt());
+          assertTrue(
+              svc.listGroupMembers(group, 20, null)
+                  .path("items")
+                  .get(0)
+                  .path("viaDepartment")
+                  .asBoolean());
+          return null;
+        });
+    TenantContext.run(
+        TENANT,
+        () -> {
+          hooks.uacDepartment(provider, future, future.toString(), 1, "Engineering");
+          hooks.uacDepartment(other, second, second.toString(), 1, "Engineering");
+          assertEquals(2, get(group).path("memberCount").asInt());
+          hooks.uacDepartment(provider, future, future.toString(), 3, "Support");
+          hooks.uacDepartment(provider, future, future.toString(), 2, "Engineering");
+          assertEquals(1, get(group).path("memberCount").asInt());
+          hooks.uacDepartment(provider, future, future.toString(), 4, "Engineering");
+        });
+    asActor(
+        owner,
+        () -> {
+          assertError("org.conflict", () -> svc.removeGroupMember(group, future));
+          svc.addGroupMember(group, first);
+          UUID id =
+              UUID.fromString(
+                  svc.departments.list(group).path("items").get(0).path("id").asString());
+          svc.changeDepartments(group, List.of(id), false);
+          assertEquals(1, get(group).path("memberCount").asInt());
+          svc.removeGroupMember(group, first);
+          assertEquals(0, get(group).path("memberCount").asInt());
+          return null;
+        });
+  }
+
+  @Test
+  void enabledMemberUsesLatestVerifiedDepartmentAndChecksRestoredPermissions() {
+    UUID provider = UuidV7.next(), member = UuidV7.next(), operator = UuidV7.next();
+    UUID original = create("original", null), restricted = create("restricted", null);
+    store.tenant(
+        TENANT,
+        () -> {
+          insertMember(operator);
+          bindRole(operator, OrgIds.ROLE_ADMIN);
+          insertMember(member);
+          store
+              .jdbc()
+              .update(
+                  "INSERT INTO uac_employee_binding(id,tenant_id,provider_id,employee,account_id,verified_by,verified_at) VALUES(?,?,?,?,?,?,now())",
+                  UuidV7.next(),
+                  TENANT,
+                  provider,
+                  "001",
+                  member,
+                  owner);
+          return store
+              .jdbc()
+              .update(
+                  "INSERT INTO role_binding (id,tenant_id,role_id,subject_type,subject_id,granted_by) VALUES (?,?,?,'group',?,?)",
+                  UuidV7.next(),
+                  TENANT,
+                  OrgIds.ROLE_OWNER,
+                  restricted,
+                  owner);
+        });
+    var hooks = new OrgIdentityPolicyHooks(svc);
+    asActor(
+        owner,
+        () -> {
+          hooks.uacDepartment(provider, member, "001", 1, "A");
+          UUID a =
+              UUID.fromString(
+                  svc.departments.list(original).path("items").get(0).path("id").asString());
+          svc.changeDepartments(original, List.of(a), true);
+          svc.disableMember(member, "test");
+          hooks.uacDepartment(provider, member, "001", 2, "B");
+          UUID b =
+              UUID.fromString(
+                  svc.departments.list(restricted).path("items").get(1).path("id").asString());
+          svc.changeDepartments(restricted, List.of(b), true);
+          assertEquals(0, get(restricted).path("memberCount").asInt());
+          return null;
+        });
+    int before = eventCount.get();
+    assertError("org.grant_exceeds_own", () -> asActor(operator, () -> svc.enableMember(member)));
+    assertEquals(before, eventCount.get());
+    assertEquals(0, get(restricted).path("memberCount").asInt());
+    asActor(owner, () -> svc.enableMember(member));
+    assertEquals(1, get(restricted).path("memberCount").asInt());
+    assertEquals(0, get(original).path("memberCount").asInt());
   }
 
   @Test

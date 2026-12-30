@@ -1043,6 +1043,124 @@ describe('group management', () => {
     await click('分组成员');
     await click('加入成员');
   }
+  const departmentPath = `/api/org/v1/admin/groups/${groupId}/departments`;
+  const department = {
+    id: 'engineering',
+    name: '研发部',
+    providerId: 'company',
+    memberCount: 1,
+    linked: false,
+  };
+  async function openDepartments() {
+    await render(GroupsView);
+    await click('详情');
+    await click('分组成员');
+    await click('按部门添加');
+  }
+  it('links current and future department members with one confirmed rule change', async () => {
+    intercept = (path, init) => {
+      if (path === departmentPath)
+        return Promise.resolve(
+          init.method === 'POST'
+            ? noContent()
+            : json({
+                items: [
+                  department,
+                  {
+                    ...department,
+                    id: 'sales',
+                    name: '销售部',
+                    memberCount: 0,
+                  },
+                ],
+              }),
+        );
+    };
+    await openDepartments();
+    expect(wrapper!.text()).toContain('以后登录');
+    const search = wrapper!.get('[aria-label="搜索部门"]');
+    await search.setValue('研发');
+    expect(wrapper!.findAll('.department')).toHaveLength(1);
+    await wrapper!.get('.department input').setValue(true);
+    await search.setValue('销售');
+    await wrapper!.get('.department input').setValue(true);
+    await click('关联所选部门（2）');
+    expect(wrapper!.text()).toContain('研发部、销售部');
+    expect(writes()).toHaveLength(0);
+    await confirm();
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]).toMatchObject({ path: departmentPath, method: 'POST' });
+    expect(JSON.parse(String(writes()[0].init.body))).toEqual({
+      departmentIds: ['engineering', 'sales'],
+      linked: true,
+    });
+    expect(wrapper!.text()).toContain('部门关联已更新');
+    expect(calls.some((c) => c.path.includes('/admin/members?'))).toBe(false);
+  });
+  it('distinguishes companies with the same department name at confirmation', async () => {
+    intercept = (path) =>
+      path === departmentPath
+        ? Promise.resolve(
+            json({
+              items: [
+                department,
+                { ...department, id: 'second', providerId: 'other-company' },
+              ],
+            }),
+          )
+        : undefined;
+    await openDepartments();
+    await wrapper!.findAll('.department input')[1].setValue(true);
+    await click('关联所选部门（1）');
+    expect(wrapper!.text()).toContain('研发部 (other-company)');
+    expect(writes()).toHaveLength(0);
+  });
+  it('marks department membership and confirms unlinking instead of removing individuals', async () => {
+    members[0].groupIds = [groupId];
+    members[0].viaDepartment = true;
+    intercept = (path, init) =>
+      path === departmentPath
+        ? Promise.resolve(
+            init.method === 'POST'
+              ? noContent()
+              : json({ items: [{ ...department, linked: true }] }),
+          )
+        : undefined;
+    await openDepartments();
+    expect(wrapper!.text()).toContain('随部门加入');
+    expect(wrapper!.find('.department input').exists()).toBe(false);
+    await click('解除关联');
+    expect(wrapper!.text()).toContain('手动或通过其他部门');
+    await confirm();
+    expect(JSON.parse(String(writes()[0].init.body))).toEqual({
+      departmentIds: ['engineering'],
+      linked: false,
+    });
+  });
+  it('shows empty department guidance and keeps individual selection available', async () => {
+    intercept = (path) =>
+      path === departmentPath
+        ? Promise.resolve(json({ items: [] }))
+        : undefined;
+    await openDepartments();
+    expect(wrapper!.text()).toContain('首位成员扫码登录');
+    await click('取消');
+    await click('加入成员');
+    expect(wrapper!.get('.member-picker').text()).toContain('Alice');
+  });
+  it('rechecks member read permission before linking a department', async () => {
+    intercept = (path) =>
+      path === departmentPath
+        ? Promise.resolve(json({ items: [department] }))
+        : undefined;
+    await openDepartments();
+    await wrapper!.get('.department input').setValue(true);
+    await click('关联所选部门（1）');
+    permissions = permissions.filter((p) => p !== 'org.members.read');
+    await confirm();
+    expect(writes()).toHaveLength(0);
+    expect(wrapper!.find('.departments').exists()).toBe(false);
+  });
   it('loads immediately, marks existing members and retries only failed selections across pages', async () => {
     const bob = {
       ...members[0],

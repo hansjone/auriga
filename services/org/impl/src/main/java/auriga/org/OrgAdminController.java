@@ -139,6 +139,29 @@ public class OrgAdminController {
     org.deleteGroup(groupId);
   }
 
+  @GetMapping("/groups/{groupId}/departments")
+  @RequiresPermission({"org.groups.read", "org.members.read"})
+  public ObjectNode departments(@PathVariable UUID groupId) {
+    return org.departments.list(groupId);
+  }
+
+  @PostMapping("/groups/{groupId}/departments")
+  @RequiresPermission({"org.groups.read", "org.groups.write", "org.members.read"})
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void changeDepartments(@PathVariable UUID groupId, @RequestBody ObjectNode body) {
+    OrgError.require(
+        body.path("linked").isBoolean() && body.path("departmentIds").isArray(),
+        "invalid_argument",
+        400);
+    List<UUID> ids;
+    try {
+      ids = uuids(body.path("departmentIds"));
+    } catch (IllegalArgumentException e) {
+      throw OrgError.error("invalid_argument", 400);
+    }
+    org.changeDepartments(groupId, ids, body.path("linked").asBoolean());
+  }
+
   @GetMapping("/groups/{groupId}/members")
   @RequiresPermission("org.groups.read")
   public ObjectNode groupMembers(

@@ -55,6 +55,61 @@ public final class IamStore {
     return jdbc;
   }
 
+  record DepartmentLogin(
+      UUID id, UUID provider, UUID account, String employee, long generation, String department) {}
+
+  List<DepartmentLogin> pendingDepartments(Instant now) {
+    // A later failed/pending lookup cannot invalidate a verified result. Ignore
+    // superseded successes and identities linked after the original sign-in.
+    return jdbc.query(
+        """
+        SELECT s.id, s.provider_id, s.data->>'accountId', i.data->>'subject',
+               s.data->>'authGeneration', s.data->'uacLoginInfo'->>'department'
+        FROM iam.session s
+        LEFT JOIN iam.identity i ON i.tenant_id=s.tenant_id AND i.account_id=s.account_id
+          AND i.provider_id=s.provider_id AND i.created_at<=s.created_at
+          AND NOT EXISTS (
+            SELECT 1 FROM iam.session newer
+            WHERE newer.tenant_id=s.tenant_id AND newer.provider_id=s.provider_id
+              AND newer.account_id=s.account_id
+              AND newer.data->'uacLoginInfo'->>'status'='available'
+              AND newer.data->'uacLoginInfo'->>'purpose'='login_info'
+              AND (newer.data->>'authGeneration')::bigint>(s.data->>'authGeneration')::bigint)
+        WHERE s.tenant_id=? AND s.data->'uacLoginInfo'->>'status'='available'
+          AND s.data->'uacLoginInfo'->>'purpose'='login_info'
+          AND s.data->>'departmentProjected' IS NULL
+          AND COALESCE((s.data->>'departmentRetryAfter')::bigint,0)<=?
+        ORDER BY s.created_at DESC, s.id LIMIT 50
+        """,
+        (rs, n) ->
+            new DepartmentLogin(
+                rs.getObject(1, UUID.class),
+                rs.getObject(2, UUID.class),
+                UUID.fromString(rs.getString(3)),
+                rs.getString(4),
+                rs.getLong(5),
+                rs.getString(6)),
+        TenantContext.require(),
+        now.toEpochMilli());
+  }
+
+  int deferDepartment(UUID id, Instant after) {
+    return jdbc.update(
+        "UPDATE iam.session SET data=jsonb_set(data,'{departmentRetryAfter}',to_jsonb(?::bigint))"
+            + " WHERE tenant_id=? AND id=? AND data->>'departmentProjected' IS NULL",
+        after.toEpochMilli(),
+        TenantContext.require(),
+        id);
+  }
+
+  int departmentProjected(UUID id) {
+    return jdbc.update(
+        "UPDATE iam.session SET data=(data-'departmentRetryAfter')||'{\"departmentProjected\":true}'::jsonb"
+            + " WHERE tenant_id=? AND id=? AND data->>'departmentProjected' IS NULL",
+        TenantContext.require(),
+        id);
+  }
+
   List<ObjectNode> portalCsrf(String hash) {
     return jdbc.query(
         "SELECT data::text FROM iam.session WHERE tenant_id=? AND data->>'csrfHash'=? AND data->>'audience'='portal' AND data->>'revoked'='false'",

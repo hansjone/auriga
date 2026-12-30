@@ -20,7 +20,7 @@ import (
 // checks if the UacLoginInfo type satisfies the MappedNullable interface at compile time
 var _ MappedNullable = &UacLoginInfo{}
 
-// UacLoginInfo 当前认证会话的展示资料。purpose固定login_info。available时必须具有department和updatedAt，pending/unavailable时省略department，由生产方执行状态关联校验。该资料不参与授权或复验截止计算。
+// UacLoginInfo 当前认证会话的展示资料。purpose固定login_info。available时必须具有department和updatedAt，pending/unavailable时省略department，由生产方执行状态关联校验。客户端展示值不能用于授权或复验截止计算。组织服务仅按管理员配置的部门关联和服务端核验的员工绑定同步分组。
 type UacLoginInfo struct {
 	Purpose string `json:"purpose"`
 	Status  string `json:"status"`

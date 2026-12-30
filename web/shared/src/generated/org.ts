@@ -242,6 +242,26 @@ export interface paths {
     patch: operations['updateGroup'];
     trace?: never;
   };
+  '/admin/groups/{groupId}/departments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components['parameters']['GroupId'];
+      };
+      cookie?: never;
+    };
+    /** @description 另需 org.members.read。返回已识别的公司部门、启用成员数及该组关联状态。按身份源和完整部门名区分。 */
+    get: operations['listGroupDepartments'];
+    put?: never;
+    /** @description 另需 org.groups.read 和 org.members.read。原子关联或解除指定部门。关联应用于当前和此后经公司认证的成员，解除时保留手动和其他部门来源。 */
+    post: operations['changeGroupDepartments'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/groups/{groupId}/members': {
     parameters: {
       query?: never;
@@ -591,6 +611,8 @@ export interface components {
     MemberStatus: 'active' | 'disabled' | 'offboarded';
     Member: {
       id: components['schemas']['Uuid'];
+      /** @description 分组成员列表中该成员当前符合部门关联，不能直接移出。 */
+      viaDepartment?: boolean;
       displayName: string;
       email?: string;
       memberType: components['schemas']['MemberType'];
@@ -603,6 +625,13 @@ export interface components {
       disabledAt?: string;
       /** Format: date-time */
       offboardedAt?: string;
+    };
+    GroupDepartment: {
+      id: components['schemas']['Uuid'];
+      providerId: components['schemas']['Uuid'];
+      name: string;
+      memberCount: number;
+      linked: boolean;
     };
     GroupInput: {
       name: string;
@@ -1390,6 +1419,58 @@ export interface operations {
       };
     };
   };
+  listGroupDepartments: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components['parameters']['GroupId'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 部门目录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['GroupDepartment'][];
+          };
+        };
+      };
+    };
+  };
+  changeGroupDepartments: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components['parameters']['GroupId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          linked: boolean;
+          departmentIds: components['schemas']['Uuid'][];
+        };
+      };
+    };
+    responses: {
+      /** @description 已保存关联并同步成员 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      409: components['responses']['Conflict'];
+    };
+  };
   listGroupMembers: {
     parameters: {
       query?: {
@@ -1469,6 +1550,15 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description 当前仍符合部门关联，需先解除相应关联。 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
       };
     };
   };

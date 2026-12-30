@@ -36,6 +36,10 @@ public interface IdentityPolicyHooks {
     return java.util.Optional.empty();
   }
 
+  /** Project a verified login into org. Group rules are owned by org. */
+  default void uacDepartment(
+      UUID provider, UUID account, String employee, long generation, String department) {}
+
   /** Only an active ordinary member created by UAC first login may resume enrollment. */
   default boolean canResumeVerifiedUacMember(UUID provider, String employee, UUID account) {
     return false;
