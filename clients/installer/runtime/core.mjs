@@ -151,7 +151,11 @@ import {
   recordTiming,
   retireInstallHistory,
 } from './install-history.mjs';
-import { relocateWinHelperIfInside, setWinHelperPath } from './win-helper.mjs';
+import {
+  relocateWinHelperIfInside,
+  setWinHelperPath,
+  spawnWinHelper,
+} from './win-helper.mjs';
 import { desktopPlatform } from './desktop-platform.mjs';
 
 export const PROFILE = 'auriga';
@@ -1354,6 +1358,14 @@ function writeLaunchers(root, dir, fault) {
   for (const name of readdirSync(bin))
     cpSync(join(bin, name), join(`${prev}.partial`, name));
   renameWithRetry(`${prev}.partial`, prev);
+  // Older packages only ship auriga.ico. Do not mix their logo with a
+  // different release's dark variant. bin.prev still covers a failed switch.
+  if (
+    process.platform === 'win32' &&
+    existsSync(join(source, 'auriga.ico')) &&
+    !existsSync(join(source, 'auriga-white.ico'))
+  )
+    rmWithRetry(join(bin, 'auriga-white.ico'), { force: true });
   const keepMaintenance =
     existsSync(join(bin, 'maintenance.ps1')) &&
     !existsSync(join(source, 'maintenance.ps1'));
@@ -1569,12 +1581,22 @@ function abort(root, dataHome, txn) {
   rmWithRetry(txnFile(root), { force: true });
 }
 
-function finish(root, onTiming, transfer) {
+function finish(root, onTiming, transfer, from) {
   const start = performance.now();
   rmWithRetry(join(root, 'bin.prev'), { recursive: true, force: true });
   rmWithRetry(join(root, 'bin.prev.partial'), { recursive: true, force: true });
   rmWithRetry(txnFile(root), { force: true });
   recordTiming(onTiming, 'commit-finalize', start);
+  // Setup owns link creation. After a committed upgrade/rollback, refresh
+  // existing icons even if the tray is closed. Never start a new helper from
+  // an unverified location or let Explorer failures undo a committed version.
+  if (process.platform === 'win32' && from?.current) {
+    try {
+      spawnWinHelper(['shortcut-refresh', root], { timeout: 3000 });
+    } catch {
+      // The active tray also repairs links at startup and on theme changes.
+    }
+  }
   try {
     // During launch-time recovery the tray can be preparing a version
     // between its staging rename and publishing prepared.json. Never inspect
@@ -1611,7 +1633,7 @@ export function recover(root, transfer) {
     state?.current === txn.to &&
     currentTxt === txn.to
   ) {
-    finish(root, undefined, transfer);
+    finish(root, undefined, transfer, txn.from);
     return true;
   }
   abort(root, txn.dataHome, txn);
@@ -1700,7 +1722,7 @@ function transition({
       );
     throw error;
   }
-  finish(root, onTiming, transfer);
+  finish(root, onTiming, transfer, from);
 }
 
 const noFault = () => {};

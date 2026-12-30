@@ -12,6 +12,7 @@ on:
       - 'scripts/resource-keys/**'
       - 'scripts/client-release/**'
       - '.github/workflows/auth-release-artifacts.yml'
+      - 'assets/brand/**'
       - 'clients/installer/**'
       - 'clients/dsh-plugin/**'
       - 'clients/memwiki/**'
@@ -180,7 +181,7 @@ jobs:
           }
           $sandbox = Join-Path $base ("auriga-e2e-" + [guid]::NewGuid().ToString('N'))
           "sandbox=$sandbox" >> $env:GITHUB_OUTPUT
-          node scripts/e2e.mjs --old $env:INSTALLER_EXE --sandbox $sandbox --disposable-windows-user true --require-native-memory true
+          node scripts/e2e.mjs --old $env:INSTALLER_EXE --sandbox $sandbox --disposable-windows-user true --require-native-memory true --require-brand true
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: failure() && steps.desktop_e2e.outputs.sandbox != ''

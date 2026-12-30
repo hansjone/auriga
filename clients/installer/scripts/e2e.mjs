@@ -24,7 +24,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchEnv } from '../runtime/core.mjs';
@@ -125,6 +125,47 @@ function checkShortcut(label, path, expectedTarget) {
     result.status === 0
       ? `${path} -> ${result.stdout.trim()} (expected ${expectedTarget})`
       : `${path}: ${result.stderr.trim()}`,
+  );
+}
+
+function checkShortcutIcons(id, phase) {
+  const dir = join(root, 'versions', id, 'auriga');
+  const icons = ['auriga.ico', 'auriga-white.ico'].map((name) =>
+    join(dir, 'launcher', name),
+  );
+  // Allow pre-monochrome packages as the source of historical upgrade tests.
+  if (args['require-brand'] !== 'true' && !existsSync(icons[1])) return;
+  const helper = join(dir, 'runtime', 'auriga-win-helper.exe');
+  const expectedNames = icons.map((file) => {
+    const hash = createHash('sha256').update(readFileSync(file)).digest('hex');
+    return 'auriga-icon-' + hash + '.ico';
+  });
+  const locations = [];
+  for (const folder of [startMenu, desktop]) {
+    const path = join(folder, 'Auriga DSH.lnk');
+    const result = run(helper, ['shortcut-get-icon', path]);
+    const location = result.stdout.trim();
+    const index = expectedNames.findIndex(
+      (name) =>
+        location.toLowerCase() ===
+        (join(root, 'bin', name) + ',0').toLowerCase(),
+    );
+    locations.push(expectedNames[index]);
+    check(
+      result.status === 0 &&
+        index >= 0 &&
+        readFileSync(join(root, 'bin', expectedNames[index])).equals(
+          readFileSync(icons[index]),
+        ),
+      phase + ' shortcut uses an icon from the active release',
+      path + ' -> ' + location,
+    );
+  }
+  const selected = run(helper, ['shortcut-icon', root]);
+  check(
+    selected.status === 0 &&
+      locations.every((name) => name === selected.stdout.trim()),
+    phase + ' selects a packaged shell icon',
   );
 }
 
@@ -353,6 +394,7 @@ try {
     join(desktop, 'Auriga DSH.lnk'),
     launcher,
   );
+  checkShortcutIcons(first.id, 'install');
   if (hasExeLauncher) {
     check(
       !existsSync(join(startMenu, '卸载 Auriga DSH.lnk')),
@@ -716,6 +758,7 @@ try {
       'upgrade to new package',
       `${manifestOld.id} -> ${second.id}`,
     );
+    checkShortcutIcons(second.id, 'upgrade');
     const state = readJson(join(root, 'install.json'));
     check(
       state.current === manifestNew.id && state.previous === manifestOld.id,

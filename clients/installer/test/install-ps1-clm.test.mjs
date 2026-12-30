@@ -7,12 +7,17 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { compileHelper, compileLauncher } from '../scripts/make-exe.mjs';
+import {
+  compileHelper,
+  compileLauncher,
+  compileStub,
+} from '../scripts/make-exe.mjs';
 import { tempBase } from './helpers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,7 +26,7 @@ const windows = process.platform === 'win32';
 test(
   'shell-integration.ps1 and install.ps1 succeed under PowerShell ConstrainedLanguageMode',
   { skip: !windows, timeout: 90000 },
-  (t) => {
+  async (t) => {
     const base = tempBase(t);
     const stage = join(base, 'stage');
     const payload = join(stage, 'payload');
@@ -106,12 +111,14 @@ copyFileSync(join(payload, 'auriga', 'launcher', 'auriga.ico'), join(root, 'bin'
     writeFileSync(
       clmRunner,
       `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
-& $env:TEST_INSTALL_PS1 -InstallDir $env:TEST_INSTALL_DIR -DataHome $env:TEST_DATA_HOME -StartMenuDir $env:TEST_START_MENU -DesktopDir $env:TEST_DESKTOP -RegistryKey $env:TEST_REG_KEY -Autostart
+$choices = @{}
+if ($env:TEST_RESTORE_DESKTOP -eq '1') { $choices.NoDesktopShortcut = $false }
+& $env:TEST_INSTALL_PS1 @choices -InstallDir $env:TEST_INSTALL_DIR -DataHome $env:TEST_DATA_HOME -StartMenuDir $env:TEST_START_MENU -DesktopDir $env:TEST_DESKTOP -RegistryKey $env:TEST_REG_KEY -Autostart -NoShortcuts:($env:TEST_NO_SHORTCUTS -eq '1')
 exit $LASTEXITCODE
 `,
     );
 
-    const install = (version) =>
+    const install = (version, { noShortcuts, restoreDesktop } = {}) =>
       spawnSync(
         'powershell.exe',
         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clmRunner],
@@ -128,6 +135,8 @@ exit $LASTEXITCODE
             TEST_DESKTOP: desktop,
             TEST_REG_KEY: regKey,
             TEST_VERSION: version,
+            TEST_NO_SHORTCUTS: noShortcuts ? '1' : '0',
+            TEST_RESTORE_DESKTOP: restoreDesktop ? '1' : '0',
           },
         },
       );
@@ -200,7 +209,7 @@ exit $LASTEXITCODE
       );
       assert.equal(targetCheck.stdout.trim(), expectedLauncher);
     }
-    const checkIcons = (fallback = false) => {
+    const checkIcons = (fallback = false, expectedLinks = links) => {
       const bytes = readFileSync(join(launcherDir, 'auriga.ico'));
       const icon = join(
         installDir,
@@ -210,7 +219,7 @@ exit $LASTEXITCODE
           : `auriga-icon-${createHash('sha256').update(bytes).digest('hex')}.ico`,
       );
       assert.deepEqual(readFileSync(icon), bytes);
-      for (const path of links) {
+      for (const path of expectedLinks) {
         const inspected = spawnSync(helper, ['shortcut-get-icon', path], {
           encoding: 'utf8',
           windowsHide: true,
@@ -249,5 +258,126 @@ exit $LASTEXITCODE
     const fallback = install('1.3.0-clm');
     assert.equal(fallback.status, 0, fallback.stdout + fallback.stderr);
     assert.equal(checkIcons(true), join(installDir, 'bin', 'auriga.ico'));
+    // No recreation requested. The existing Start and desktop links must
+    // still follow the upgrade, even with unreadable registration data.
+    writeFileSync(join(installDir, 'shell.json'), '{');
+    appendFileSync(join(launcherDir, 'auriga.ico'), 'next release');
+    const repair = install('1.4.0-clm', { noShortcuts: true });
+    assert.equal(repair.status, 0, repair.stdout + repair.stderr);
+    checkIcons();
+
+    const inventory = join(installDir, 'shell.json');
+    const [deskLink, menuLink] = links;
+    const registered = () =>
+      JSON.parse(readFileSync(inventory, 'utf8').replace(/^\uFEFF/, ''))
+        .shortcuts;
+    assert.deepEqual(registered().sort(), [...links].sort());
+    await t.test(
+      'CLM preserves a missing desktop entry unless explicitly requested',
+      () => {
+        unlinkSync(deskLink);
+        for (const [version, raw] of [
+          ['1.5.0-clm', '{'],
+          ['1.6.0-clm', '{"shortcuts":[null,12]}'],
+        ]) {
+          writeFileSync(inventory, raw);
+          const result = install(version);
+          assert.equal(result.status, 0, result.stdout + result.stderr);
+          assert.equal(existsSync(deskLink), false);
+          checkIcons(false, [menuLink]);
+        }
+        writeFileSync(inventory, '{}');
+        const restored = install('1.7.0-clm', { restoreDesktop: true });
+        assert.equal(restored.status, 0, restored.stdout + restored.stderr);
+        checkIcons();
+      },
+    );
+
+    await t.test(
+      'native setup repairs damaged inventory and command-line-only directories on upgrade',
+      () => {
+        const setup = join(base, 'setup.exe');
+        compileStub(setup);
+        const env = {
+          ...process.env,
+          TEST_STAGE: stage,
+          TEST_SETUP: setup,
+          TEST_INSTALL_DIR: installDir,
+          TEST_DATA_HOME: dataHome,
+          TEST_MENU: startMenu,
+          TEST_DESKTOP: desktop,
+          TEST_REG_KEY: regKey,
+        };
+        delete env.AURIGA_START_MENU_DIR;
+        delete env.AURIGA_DESKTOP_DIR;
+        const native = (version, skipCreation) => {
+          writeFileSync(inventory, '{');
+          appendFileSync(join(launcherDir, 'auriga.ico'), version);
+          const result = spawnSync(
+            join(
+              process.env.SystemRoot,
+              'SysWOW64/WindowsPowerShell/v1.0/powershell.exe',
+            ),
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              `
+            $ErrorActionPreference='Stop'
+            $setup = [Reflection.Assembly]::LoadFile($env:TEST_SETUP).GetType('Setup')
+            $setup::ConfigurePaths()
+            $options = @('-InstallDir',$env:TEST_INSTALL_DIR,'-DataHome',$env:TEST_DATA_HOME,
+              '-StartMenuDir',$env:TEST_MENU,'-DesktopDir',$env:TEST_DESKTOP,'-RegistryKey',$env:TEST_REG_KEY)
+            if ($env:TEST_SKIP_CREATION -eq '1') { $options += '-NoShortcuts' }
+            $log = [Action[string]]{ param($line) [Console]::WriteLine($line) }
+            exit $setup::RunNativeInstall($env:TEST_STAGE,[string[]]$options,$env:TEST_STAGE,$log,$null)
+          `,
+            ],
+            {
+              env: {
+                ...env,
+                TEST_VERSION: version,
+                TEST_SKIP_CREATION: skipCreation ? '1' : '0',
+              },
+              encoding: 'utf8',
+              windowsHide: true,
+              timeout: 30000,
+            },
+          );
+          assert.equal(result.status, 0, result.stdout + result.stderr);
+          assert.equal(
+            JSON.parse(readFileSync(join(installDir, 'install.json'), 'utf8'))
+              .current,
+            version,
+          );
+        };
+        unlinkSync(deskLink);
+        native('1.8.0-native', false);
+        assert.equal(existsSync(deskLink), false);
+        checkIcons(false, [menuLink]);
+        const other = spawnSync(
+          helper,
+          [
+            'shortcut-save',
+            deskLink,
+            process.execPath,
+            base,
+            'Foreign',
+            oldIcon,
+          ],
+          {
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 10000,
+          },
+        );
+        assert.equal(other.status, 0, other.stderr);
+        const unchanged = readFileSync(deskLink);
+        native('1.9.0-native', true);
+        checkIcons(false, [menuLink]);
+        assert.deepEqual(registered(), [menuLink]);
+        assert.deepEqual(readFileSync(deskLink), unchanged);
+      },
+    );
   },
 );

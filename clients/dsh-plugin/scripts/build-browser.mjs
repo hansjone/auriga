@@ -18,8 +18,11 @@ const banner = `// @ts-nocheck — generated classic ModuleLoader entry; see scr
 // Do not place this file under src/: AUTH-K walks src/ and client.js is the retained channel.
 `;
 const out = join(root, 'browser-entry.js');
-writeFileSync(out, `${banner}\n${appearance}\n${client}\n`, 'utf8');
-console.log(
-  'wrote browser-entry.js',
-  `(appearance ${appearance.length} + client ${client.length} bytes)`,
-);
+const bundle = `${banner}\n${appearance}\n${client}\n`;
+if (process.argv.includes('--check')) {
+  if (readFileSync(out, 'utf8') !== bundle)
+    throw new Error('Stale browser-entry.js. Run pnpm gen:brand.');
+} else {
+  writeFileSync(out, bundle, 'utf8');
+  console.log('wrote browser-entry.js', bundle.length);
+}

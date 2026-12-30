@@ -76,23 +76,8 @@ $cli = Join-Path $payload 'auriga\runtime\cli.mjs'
 # An upgrade keeps the data directory of the existing installation.
 $stateFile = Join-Path $InstallDir 'install.json'
 $upgrading = Test-Path -LiteralPath $stateFile
-$oldShell = $null
-if ($upgrading) {
-  $previousShell = Join-Path $InstallDir 'shell.json'
-  if (Test-Path -LiteralPath $previousShell) {
-    $oldShell = Get-Content -Raw -Encoding UTF8 -LiteralPath $previousShell | ConvertFrom-Json
-  }
-}
 if ($upgrading -and -not ($installArgs.Keys -contains 'DataHome') -and -not $env:AURIGA_DATA_HOME) {
   $DataHome = (Get-Content -Raw -Encoding UTF8 -LiteralPath $stateFile | ConvertFrom-Json).dataHome
-}
-if ($oldShell -and -not ($installArgs.Keys -contains 'NoDesktopShortcut')) {
-    $oldDesktop = @($oldShell.shortcuts | Where-Object {
-      (Test-DesktopPath (Split-Path -Parent $_) $DesktopDir) -and
-      (Test-Path -LiteralPath $_ -PathType Leaf) -and
-      (Test-DesktopLauncherTarget (Get-DesktopShortcutTarget $_) $InstallDir)
-    })
-    $NoDesktopShortcut = $oldDesktop.Count -eq 0
 }
 $argList = @($cli, 'install', '--payload', $payload, '--root', $InstallDir, '--data-home', $DataHome)
 if ($Progress) { $argList += '--progress' }
@@ -161,9 +146,35 @@ try {
   $suffix = Get-DesktopRootSuffix $InstallDir
   $links = @()
   $removeTarget = Join-Path $InstallDir 'bin\uninstall.cmd'
+  # Only the optional shell inventory can be reconstructed. The helper
+  # validates actual targets in the directories passed to this installation.
+  $oldShell = $null
+  if ($upgrading) {
+    $previousShell = Join-Path $InstallDir 'shell.json'
+    if (Test-Path -LiteralPath $previousShell -PathType Leaf) {
+      try {
+        $oldShell = Get-Content -Raw -Encoding UTF8 -LiteralPath $previousShell | ConvertFrom-Json
+      } catch {
+        Write-Warning 'Could not read previous shell integration. Checking existing shortcuts by target.'
+      }
+    }
+    if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) {
+      $installedExit = $LASTEXITCODE
+      try {
+        $result = & $bundledHelper shortcut-integrate $InstallDir $StartMenuDir $DesktopDir
+        if ($LASTEXITCODE -ne 0) { throw 'Shortcut refresh failed.' }
+        $found = $result | ConvertFrom-Json
+        $links = @($found.shortcuts | Where-Object { $_ -is [string] -and $_ })
+      } catch {
+        Write-Warning 'Shortcut refresh deferred until tray startup.'
+      } finally {
+        $global:LASTEXITCODE = $installedExit
+      }
+    }
+  }
   if ($oldShell) {
     foreach ($existingLink in @($oldShell.shortcuts)) {
-      if (-not $existingLink -or -not ($existingLink -like '*.lnk') -or
+      if ($existingLink -isnot [string] -or $links -contains $existingLink -or -not ($existingLink -like '*.lnk') -or
           -not (Test-Path -LiteralPath $existingLink -PathType Leaf)) { continue }
       $target = Get-DesktopShortcutTarget $existingLink
       if (Test-DesktopLauncherTarget $target $InstallDir) {
@@ -177,6 +188,10 @@ try {
         }
       }
     }
+  }
+  if ($upgrading -and -not ($installArgs.Keys -contains 'NoDesktopShortcut')) {
+    $hadDesktop = @($links | Where-Object { Test-DesktopPath (Split-Path -Parent $_) $DesktopDir })
+    $NoDesktopShortcut = $hadDesktop.Count -eq 0
   }
   if (-not $NoShortcuts) {
     try {

@@ -48,6 +48,11 @@ import {
   makeExe,
 } from './make-exe.mjs';
 import {
+  checkBrandManifest,
+  defaultIcon,
+  desktopIcons,
+} from '../../../assets/brand/index.mjs';
+import {
   copyBrokerArtifact,
   verifyBrokerArtifact,
 } from '../../shell-auth/artifact.mjs';
@@ -350,6 +355,7 @@ function readTgzPackageJson(tgz, tar) {
 export async function build(args, expectedTools) {
   if (typeof args['broker-artifact'] !== 'string')
     throw new Error('--broker-artifact is required');
+  checkBrandManifest();
   const target = clientPlatform(args.target ?? hostClientTarget());
   const flags = npmFlags(target);
   const resourceTrust = args['resource-trust-json']
@@ -834,24 +840,21 @@ export async function build(args, expectedTools) {
           'latin1',
         );
       }
-    cpSync(
-      resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
-      join(payload, 'auriga', 'launcher', 'auriga.ico'),
-    );
-    cpSync(
-      resolve(installerDir, '../../assets/brand/auriga-dsh-white.ico'),
-      join(payload, 'auriga', 'launcher', 'auriga-white.ico'),
-    );
+    for (const { windows, installedName } of desktopIcons)
+      cpSync(
+        windows,
+        join(payload, 'auriga', 'launcher', installedName + '.ico'),
+      );
     // Stable native .exe shortcut target placed in bin\AurigaDesktop.exe on install/upgrade.
     compileLauncher(
       join(payload, 'auriga', 'launcher', 'AurigaDesktop.exe'),
-      resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
+      defaultIcon.windows,
       { version: desktopVersion },
     );
     // Tray app (Start menu entry, update/exit owner), built with the Windows C# compiler.
     compileTray(
       join(payload, 'auriga', 'tray', 'AurigaDesktop.exe'),
-      resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
+      defaultIcon.windows,
       { version: desktopVersion },
     );
     compileHelper(join(payload, 'auriga', 'runtime', 'auriga-win-helper.exe'), {
@@ -892,13 +895,9 @@ export async function build(args, expectedTools) {
       join(installerDir, 'linux/strict-proxy/guard.py'),
       join(payload, 'auriga/runtime/strict-linux-guard.py'),
     );
-    for (const suffix of ['', '-white']) {
-      const png = resolve(
-        installerDir,
-        `../../assets/brand/auriga-dsh${suffix}.png`,
-      );
+    for (const { linux, installedName } of desktopIcons) {
       for (const dest of ['launcher', 'tray'])
-        cpSync(png, join(payload, 'auriga', dest, `auriga${suffix}.png`));
+        cpSync(linux, join(payload, 'auriga', dest, installedName + '.png'));
     }
     cpSync(
       join(installerDir, 'linux', 'install.sh'),
@@ -986,9 +985,7 @@ export async function build(args, expectedTools) {
       throw new Error('--exe is only supported for win-x64');
     exe = makeExe({
       stage,
-      icon:
-        args['installer-icon'] ??
-        resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
+      icon: args['installer-icon'] ?? defaultIcon.windows,
       archive: zip,
       out: join(out, target.setupName(desktopVersion)),
       version: desktopVersion,
