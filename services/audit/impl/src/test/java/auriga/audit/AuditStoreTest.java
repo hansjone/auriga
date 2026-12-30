@@ -197,8 +197,100 @@ class AuditStoreTest {
   }
 
   @Test
+  void nameFilterAndCsvRespectTenantTypeAndPermissions() {
+    var store =
+        new AuditStore(
+            PostgresExtension.serviceRole(AuditStoreTest.class, "audit_owner", "audit")
+                .dataSource());
+    var tenant = UUID.randomUUID();
+    var first = UUID.randomUUID();
+    var second = UUID.randomUUID();
+    var json = JsonMapper.builder().build();
+    var action = "org.member.testnames";
+    for (int i = 0; i < 4; i++) {
+      var event = json.createObjectNode().put("action", action).put("result", "success");
+      event
+          .putObject("actor")
+          .put("type", i == 2 ? "device" : "user")
+          .put("id", (i == 1 ? second : first).toString());
+      store.accept(
+          new ReceivedEvent(
+              UUID.randomUUID(),
+              "audit.recorded",
+              "auriga/org",
+              null,
+              Instant.now().plusSeconds(i),
+              i == 3 ? UUID.randomUUID() : tenant,
+              "1",
+              null,
+              event));
+    }
+    var names =
+        new auriga.org.api.MemberNames() {
+          public Set<UUID> matching(String fragment) {
+            assertThat(fragment).isEqualTo("张");
+            return Set.of(first, second);
+          }
+
+          public Map<String, String> byId(Set<UUID> ids) {
+            assertThat(ids).containsExactlyInAnyOrder(first, second);
+            return Map.of(first.toString(), "张三", second.toString(), "=张,\"四\"");
+          }
+        };
+    var api = new AuditController(store, names);
+    for (boolean allowed : List.of(true, false)) {
+      var permissions =
+          allowed ? Set.of("audit.events.read", "org.members.read") : Set.of("audit.events.read");
+      var principal =
+          new AurigaPrincipal(
+              "admin",
+              tenant,
+              PrincipalType.USER,
+              TokenContext.ADMIN,
+              null,
+              null,
+              null,
+              List.of(),
+              permissions,
+              Instant.now(),
+              null,
+              "jti");
+      RequestContext.start("names", null)
+          .withPrincipal(principal)
+          .run(
+              () -> {
+                var page = api.list(null, null, "张", action, "", "", null, 1);
+                assertThat(page.total()).isEqualTo(allowed ? 2 : 0);
+                assertThat(
+                        api.list(null, null, second.toString(), action, "", "", null, 10).total())
+                    .isEqualTo(1);
+                var csv = api.export(null, null, "", action, "", "").getBody().get("csv");
+                assertThat(csv)
+                    .startsWith("\ufefftime,actor,action,target,result,ip,traceId,actorName\r\n")
+                    .contains(first.toString(), second.toString());
+                if (allowed) {
+                  assertThat(page.nextCursor()).isNotNull();
+                  assertThat(
+                          api.list(null, null, "张", action, "", "", page.nextCursor(), 1)
+                              .items()
+                              .getFirst()
+                              .path("actor")
+                              .path("id")
+                              .asText())
+                      .isEqualTo(first.toString());
+                  assertThat(csv).containsOnlyOnce("张三").contains("\"'=张,\"\"四\"\"\"");
+                  var filtered = api.export(null, null, "张", action, "", "").getBody().get("csv");
+                  assertThat(filtered.lines().count()).isEqualTo(3);
+                  assertThat(filtered).contains(first.toString(), second.toString(), "张三");
+                } else assertThat(csv).doesNotContain("张");
+              });
+    }
+  }
+
+  @Test
   void permissionIsExactAndAdminOnly() {
-    var factory = new org.springframework.aop.framework.ProxyFactory(new AuditController(null));
+    var factory =
+        new org.springframework.aop.framework.ProxyFactory(new AuditController(null, null));
     factory.setProxyTargetClass(true);
     factory.addAdvisor(new AuthorizationAdvisor(Clock.systemUTC()));
     var controller = (AuditController) factory.getProxy();

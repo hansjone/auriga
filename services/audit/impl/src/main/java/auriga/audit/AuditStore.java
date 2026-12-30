@@ -146,6 +146,21 @@ public class AuditStore implements auriga.audit.api.UacAuditEvents {
       String cursor,
       int limit,
       boolean export) {
+    return query(from, to, actor, action, result, q, cursor, limit, export, null, Set.of());
+  }
+
+  Page query(
+      Instant from,
+      Instant to,
+      String actor,
+      String action,
+      String result,
+      String q,
+      String cursor,
+      int limit,
+      boolean export,
+      UUID tenant,
+      Set<UUID> matchingActors) {
     if (limit < 1
         || limit > (export ? 1000 : 100)
         || (from != null && to != null && !from.isBefore(to)))
@@ -170,11 +185,21 @@ public class AuditStore implements auriga.audit.api.UacAuditEvents {
             sql.append(" AND occurred_at<?");
             args.add(Timestamp.from(to));
           }
-          for (var pair :
-              List.of(
-                  new String[] {"actor", actor},
-                  new String[] {"action", action},
-                  new String[] {"result", result}))
+          if (!actor.isEmpty()) {
+            sql.append(" AND (actor=?");
+            args.add(actor);
+            if (!matchingActors.isEmpty()) {
+              sql.append(
+                  " OR (tenant_id=? AND payload->'actor'->>'type'='user' AND actor=ANY(string_to_array(?, ',')))");
+              args.add(tenant);
+              args.add(
+                  matchingActors.stream()
+                      .map(UUID::toString)
+                      .collect(java.util.stream.Collectors.joining(",")));
+            }
+            sql.append(")");
+          }
+          for (var pair : List.of(new String[] {"action", action}, new String[] {"result", result}))
             if (!pair[1].isEmpty()) {
               sql.append(" AND ").append(pair[0]).append("=?");
               args.add(pair[1]);

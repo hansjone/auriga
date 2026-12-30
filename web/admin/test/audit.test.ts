@@ -81,9 +81,9 @@ it('denies without permission and never queries events', async () => {
   expect(list).not.toHaveBeenCalled();
   w.unmount();
 });
-it('exports the applied filters and offers a CSV download', async () => {
+it('exports the applied actor name and offers a CSV download', async () => {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
-    permissions: ['audit.events.read'],
+    permissions: ['audit.events.read', 'org.members.read'],
   } as Awaited<ReturnType<typeof adminApi.membership>>);
   vi.spyOn(auditApi, 'list').mockResolvedValue({ items: [row] });
   const exp = vi
@@ -102,9 +102,17 @@ it('exports the applied filters and offers a CSV download', async () => {
     .mockImplementation(() => {});
   const w = mountView();
   await flushPromises();
+  expect(w.get('[name="actor"]').attributes('placeholder')).toBe('用户名或 ID');
+  await w.get('[name="actor"]').setValue(' 张三 ');
+  await w.get('form').trigger('submit');
+  await flushPromises();
+  expect(auditApi.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ actor: '张三' }),
+    undefined,
+  );
   await w.get('[data-export]').trigger('click');
   await flushPromises();
-  expect(exp).toHaveBeenCalled();
+  expect(exp).toHaveBeenCalledWith(expect.objectContaining({ actor: '张三' }));
   expect(create).toHaveBeenCalled();
   expect(click).toHaveBeenCalled();
   w.unmount();
