@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { describe, expect, it } from 'vitest';
+import { brandLinks } from './brand-links';
 
 describe('native entry delivery', () => {
   it('builds both real HTML entries and resolves a framework-free native JS/CSS graph', async () => {
@@ -38,14 +39,9 @@ describe('native entry delivery', () => {
           visit(imported);
       }
     }
-    expect(links.filter((link) => link.startsWith('/brand/'))).toEqual([
-      '/brand/favicon-32.png?v=e21',
-      '/brand/favicon-32-white.png?v=e21',
-      '/brand/favicon.svg?v=e21',
-      '/brand/favicon-white.svg?v=e21',
-      '/brand/apple-touch-icon.png?v=e21',
-      '/brand/apple-touch-icon-white.png?v=e21',
-    ]);
+    expect(links.filter((link) => link.startsWith('/brand/'))).toEqual(
+      brandLinks,
+    );
     for (const link of links) {
       if (link.startsWith('/brand/')) {
         expect(

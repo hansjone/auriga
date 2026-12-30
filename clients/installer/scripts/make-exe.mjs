@@ -26,6 +26,11 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  checkBrandManifest,
+  defaultIcon,
+  inverseIcon,
+} from '../../../assets/brand/index.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const windowsRoot = process.env.SystemRoot ?? 'C:\\Windows';
@@ -98,16 +103,13 @@ function withAssemblyInfo({ title, description, version }, fn) {
 function themedIconArgs(icon) {
   if (!icon) return [];
   const args = [`/win32icon:${icon}`];
-  const brand = resolve(here, '../../../assets/brand');
-  if (resolve(icon) === join(brand, 'auriga-dsh.ico')) {
-    args.push(
-      `/resource:${join(brand, 'auriga-dsh-white.ico')},Auriga.White.ico`,
-    );
+  if (resolve(icon) === defaultIcon.windows) {
+    args.push(`/resource:${inverseIcon.windows},Auriga.White.ico`);
   }
   return args;
 }
 
-export function compileStub(output, icon, options = {}) {
+export function compileStub(output, icon = defaultIcon.windows, options = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
   const source = join(here, '..', 'windows', 'sfx', 'Stub.cs');
   const manifest =
@@ -148,7 +150,7 @@ export function compileStub(output, icon, options = {}) {
 }
 
 /** The tray app (windows/tray/Tray.cs): Start menu target, DSH owner, updates, uninstall UI. */
-export function compileTray(output, icon, options = {}) {
+export function compileTray(output, icon = defaultIcon.windows, options = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
   mkdirSync(dirname(output), { recursive: true });
   return withAssemblyInfo(
@@ -187,7 +189,11 @@ export function compileTray(output, icon, options = {}) {
 }
 
 /** Native Win32 launcher placed in bin\AurigaDesktop.exe: stable .exe shortcut target with embedded icon. */
-export function compileLauncher(output, icon, options = {}) {
+export function compileLauncher(
+  output,
+  icon = defaultIcon.windows,
+  options = {},
+) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
   mkdirSync(dirname(output), { recursive: true });
   return withAssemblyInfo(
@@ -258,6 +264,7 @@ export function compileHelper(output, { x86 = false, version } = {}) {
 }
 
 export function makeExe({ stage, out, icon, archive, manifest, version }) {
+  checkBrandManifest();
   stage = resolve(stage);
   out = resolve(out);
   const work = `${out}.work`;

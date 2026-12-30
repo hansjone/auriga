@@ -1057,25 +1057,29 @@ sealed class TrayApp : ApplicationContext
         {
             Desktop.ShellChange(delegate
             {
-                string name = Desktop.RegistryName(root);
-                using (var key = Registry.CurrentUser.OpenSubKey(Registration + name, true))
+                // A stale/unavailable uninstall registration must not block
+                // icon repair for a link whose target we can verify directly.
+                bool registered = false;
+                try
                 {
-                    if (key == null || snapshot == null ||
-                        !Desktop.SamePath(key.GetValue("InstallLocation") as string, root)) return;
-                    if (!iconsOnly)
+                    string name = Desktop.RegistryName(root);
+                    using (var key = Registry.CurrentUser.OpenSubKey(Registration + name, true))
                     {
-                        if (Desktop.OwnsStartup(root, Registry.GetValue(RunKey, name, null) as string))
-                            Registry.SetValue(RunKey, name, Desktop.StartupCommand(root));
-                        key.SetValue("DisplayVersion", Desktop.Str(snapshot, "version") ?? "");
-                        key.SetValue("Publisher", "Auriga");
+                        if (key == null || snapshot == null ||
+                            !Desktop.SamePath(key.GetValue("InstallLocation") as string, root)) return;
+                        if (!iconsOnly)
+                        {
+                            if (Desktop.OwnsStartup(root, Registry.GetValue(RunKey, name, null) as string))
+                                Registry.SetValue(RunKey, name, Desktop.StartupCommand(root));
+                            key.SetValue("DisplayVersion", Desktop.Str(snapshot, "version") ?? "");
+                            key.SetValue("Publisher", "Auriga");
+                        }
+                        string appIcon = DesktopShortcut.CacheAppIcon(root);
+                        if (File.Exists(appIcon)) key.SetValue("DisplayIcon", appIcon);
+                        registered = true;
                     }
-                    string ico = DesktopShortcut.CacheIcon(root);
-                    if (Path.GetFileName(ico) == "auriga.ico" && File.Exists(ico))
-                        Log("could not cache shortcut icon; using existing icon path");
-                    string appIcon = DesktopShortcut.CacheAppIcon(root);
-                    if (File.Exists(appIcon)) key.SetValue("DisplayIcon", appIcon);
-                    EnsureShortcuts(ico, iconsOnly);
                 }
+                finally { EnsureShortcuts(iconsOnly || !registered); }
             });
         }
         catch (Exception e) { Log("shell refresh failed: " + e.Message); }
@@ -1084,20 +1088,17 @@ sealed class TrayApp : ApplicationContext
     /// Refreshes shortcut icons/targets on startup or after in-app updates: migrates legacy
     /// .cmd shortcuts to bin\AurigaDesktop.exe (so Windows exposes Uninstall / Pin to taskbar
     /// directly on the Start menu entry) and removes legacy standalone uninstall shortcuts.
-    void EnsureShortcuts(string ico, bool iconsOnly)
+    void EnsureShortcuts(bool iconsOnly)
     {
         string file = Path.Combine(root, "shell.json");
         var shell = Desktop.ReadJson(file);
-        if (shell == null) return;
-        var links = new List<string>();
-        object raw;
-        shell.TryGetValue("shortcuts", out raw);
-        if (raw is string) links.Add((string)raw);
-        else if (raw is System.Collections.IEnumerable)
-        {
-            foreach (object item in (System.Collections.IEnumerable)raw)
-                if (item != null) links.Add(Convert.ToString(item));
-        }
+        object raw = null;
+        if (shell != null) shell.TryGetValue("shortcuts", out raw);
+        var links = DesktopShortcut.RecordedLinks(raw);
+        string ico = DesktopShortcut.RefreshIcons(root, links, Log);
+        if (Path.GetFileName(ico) == "auriga.ico" && File.Exists(ico))
+            Log("could not cache shortcut icon; using existing icon path");
+        if (iconsOnly || shell == null) return;
         string launcherExe = Path.Combine(root, "bin", "AurigaDesktop.exe");
         string legacyLauncher = Path.Combine(root, "bin", "auriga-desktop.cmd");
         string desiredLauncher = File.Exists(launcherExe) ? launcherExe : legacyLauncher;
@@ -1119,20 +1120,12 @@ sealed class TrayApp : ApplicationContext
             }
             try
             {
-                // A colour change never migrates, creates or removes links.
-                if (iconsOnly)
-                {
-                    if (File.Exists(ico)) DesktopShortcut.SetIcon(link, desiredLauncher, ico);
-                    continue;
-                }
                 string target = DesktopShortcut.GetTarget(link);
                 if (Desktop.SamePath(target, launcherExe) || Desktop.SamePath(target, legacyLauncher))
                 {
                     appLinks.Add(link);
                     if (!Desktop.SamePath(target, desiredLauncher))
                         DesktopShortcut.Save(link, desiredLauncher, root, Desktop.Brand, ico);
-                    else if (File.Exists(ico))
-                        DesktopShortcut.SetIcon(link, desiredLauncher, ico);
                     kept.Add(link);
                 }
                 else if (Desktop.SamePath(target, cmd))

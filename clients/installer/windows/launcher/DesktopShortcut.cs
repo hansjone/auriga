@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
@@ -178,14 +179,71 @@ namespace Auriga.Windows
             finally { Marshal.FinalReleaseComObject(link); }
         }
 
-        public static void SetIcon(string path, string expectedTarget, string icon)
+        // A previous installer can have lost shell.json or recorded only the
+        // desktop link. Also inspect the two standard, per-user locations.
+        // Discovery is not ownership: never repair by filename alone.
+        static void FindBrandLinks(HashSet<string> links, string setting, Environment.SpecialFolder folder)
+        {
+            string dir = Environment.GetEnvironmentVariable(setting);
+            if (string.IsNullOrEmpty(dir)) dir = Environment.GetFolderPath(folder);
+            if (string.IsNullOrEmpty(dir) || !Path.IsPathRooted(dir) || !Directory.Exists(dir)) return;
+            try
+            {
+                foreach (string path in Directory.GetFiles(dir, "Auriga*.lnk", SearchOption.TopDirectoryOnly))
+                    if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path),
+                        @"^Auriga (DSH|Desktop)( \([0-9a-f]{16}\))?\.lnk$",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+                        links.Add(path);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        public static List<string> RecordedLinks(object raw)
+        {
+            var links = new List<string>();
+            if (raw is string) links.Add((string)raw);
+            else if (raw is System.Collections.IEnumerable)
+                foreach (object entry in (System.Collections.IEnumerable)raw)
+                    if (entry is string) links.Add((string)entry);
+            return links;
+        }
+
+        // Called after an upgrade/rollback commits and on tray startup or a
+        // theme change. Only the icon is updated. No creation, retargeting or
+        // removal is allowed here, even when registration is missing.
+        public static string RefreshIcons(string root, List<string> recorded, Action<string> warn)
+        {
+            string icon = CacheIcon(root);
+            if (!File.Exists(icon)) return icon;
+            string exe = Path.Combine(root, "bin", "AurigaDesktop.exe");
+            string cmd = Path.Combine(root, "bin", "auriga-desktop.cmd");
+            var links = new HashSet<string>(recorded, StringComparer.OrdinalIgnoreCase);
+            FindBrandLinks(links, "AURIGA_START_MENU_DIR", Environment.SpecialFolder.Programs);
+            FindBrandLinks(links, "AURIGA_DESKTOP_DIR", Environment.SpecialFolder.DesktopDirectory);
+            foreach (string path in links)
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(path) || !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+                        !Path.IsPathRooted(path) || !File.Exists(path) ||
+                        (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                    SetIcon(path, exe, cmd, icon);
+                }
+                catch (Exception e) { warn("shortcut icon refresh failed: " + e.Message); }
+            }
+            return icon;
+        }
+
+        static void SetIcon(string path, string exe, string cmd, string icon)
         {
             var link = (IShellLinkW)new ShellLink();
             try
             {
                 var file = (IPersistFile)link;
                 file.Load(path, 0);
-                if (!SamePath(PathFrom(link), expectedTarget)) return;
+                string target = PathFrom(link);
+                if (!Path.IsPathRooted(target) || (!SamePath(target, exe) && !SamePath(target, cmd))) return;
                 if (String.Equals(IconFrom(link), icon + ",0", StringComparison.OrdinalIgnoreCase)) return;
                 link.SetIconLocation(icon, 0);
                 file.Save(path, true);
@@ -215,7 +273,7 @@ namespace Auriga.Windows
 
         static string PathFrom(IShellLinkW link)
         {
-            var target = new StringBuilder(260);
+            var target = new StringBuilder(32768);
             link.GetPath(target, target.Capacity, IntPtr.Zero, SLGP_RAWPATH);
             var path = target.ToString();
             return path.StartsWith("%", StringComparison.Ordinal) ? Environment.ExpandEnvironmentVariables(path) : path;

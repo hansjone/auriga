@@ -70,6 +70,7 @@ if ($StartMenuDir) { $StartMenuDir = Resolve-DesktopFullPath $StartMenuDir }
 if ($DesktopDir) { $DesktopDir = Resolve-DesktopFullPath $DesktopDir }
 $installArgs = @{}
 foreach ($k in $PSBoundParameters.Keys) { $installArgs[$k] = $PSBoundParameters[$k] }
+$postInstall = @{}
 Invoke-DesktopShellChange {
 $node = Join-Path $payload 'upstream\node\node.exe'
 $cli = Join-Path $payload 'auriga\runtime\cli.mjs'
@@ -80,7 +81,11 @@ $oldShell = $null
 if ($upgrading) {
   $previousShell = Join-Path $InstallDir 'shell.json'
   if (Test-Path -LiteralPath $previousShell) {
-    $oldShell = Get-Content -Raw -Encoding UTF8 -LiteralPath $previousShell | ConvertFrom-Json
+    try {
+      $oldShell = Get-Content -Raw -Encoding UTF8 -LiteralPath $previousShell | ConvertFrom-Json
+    } catch {
+      Write-Warning 'Could not read previous shell integration. Checking existing shortcuts by target.'
+    }
   }
 }
 if ($upgrading -and -not ($installArgs.Keys -contains 'DataHome') -and -not $env:AURIGA_DATA_HOME) {
@@ -152,6 +157,7 @@ try {
   $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $installedVersionDir 'manifest.json') | ConvertFrom-Json
   $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
   if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
+  if ($upgrading) { $postInstall.helper = $bundledHelper }
   $ico = Get-DesktopShortcutIcon $InstallDir
   $launcher = Get-DesktopLauncherTarget $InstallDir
   $launcherTargets = @(
@@ -297,4 +303,18 @@ try {
   Write-Warning "Shell integration failed (non-fatal; core install succeeded): $_"
 }
 Write-Host "Installed $BrandName to $InstallDir. Start with: $InstallDir\bin\auriga-desktop.cmd"
+}
+
+# During a scripted upgrade the parent holds the shell mutex across the Node
+# transaction. Retry outside the lock for any links not recreated above.
+if ($postInstall.helper -and (Test-Path -LiteralPath $postInstall.helper -PathType Leaf)) {
+  $installExitCode = $LASTEXITCODE
+  try {
+    & $postInstall.helper shortcut-refresh $InstallDir $StartMenuDir $DesktopDir
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'Shortcut refresh deferred until tray startup.' }
+  } catch {
+    Write-Warning 'Shortcut refresh deferred until tray startup.'
+  } finally {
+    $global:LASTEXITCODE = $installExitCode
+  }
 }

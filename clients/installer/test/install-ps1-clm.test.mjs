@@ -106,12 +106,12 @@ copyFileSync(join(payload, 'auriga', 'launcher', 'auriga.ico'), join(root, 'bin'
     writeFileSync(
       clmRunner,
       `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
-& $env:TEST_INSTALL_PS1 -InstallDir $env:TEST_INSTALL_DIR -DataHome $env:TEST_DATA_HOME -StartMenuDir $env:TEST_START_MENU -DesktopDir $env:TEST_DESKTOP -RegistryKey $env:TEST_REG_KEY -Autostart
+& $env:TEST_INSTALL_PS1 -InstallDir $env:TEST_INSTALL_DIR -DataHome $env:TEST_DATA_HOME -StartMenuDir $env:TEST_START_MENU -DesktopDir $env:TEST_DESKTOP -RegistryKey $env:TEST_REG_KEY -Autostart -NoShortcuts:($env:TEST_NO_SHORTCUTS -eq '1')
 exit $LASTEXITCODE
 `,
     );
 
-    const install = (version) =>
+    const install = (version, noShortcuts = false) =>
       spawnSync(
         'powershell.exe',
         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clmRunner],
@@ -128,6 +128,7 @@ exit $LASTEXITCODE
             TEST_DESKTOP: desktop,
             TEST_REG_KEY: regKey,
             TEST_VERSION: version,
+            TEST_NO_SHORTCUTS: noShortcuts ? '1' : '0',
           },
         },
       );
@@ -249,5 +250,12 @@ exit $LASTEXITCODE
     const fallback = install('1.3.0-clm');
     assert.equal(fallback.status, 0, fallback.stdout + fallback.stderr);
     assert.equal(checkIcons(true), join(installDir, 'bin', 'auriga.ico'));
+    // No recreation requested. The existing Start and desktop links must
+    // still follow the upgrade, even with unreadable registration data.
+    writeFileSync(join(installDir, 'shell.json'), '{');
+    appendFileSync(join(launcherDir, 'auriga.ico'), 'next release');
+    const repair = install('1.4.0-clm', true);
+    assert.equal(repair.status, 0, repair.stdout + repair.stderr);
+    checkIcons();
   },
 );

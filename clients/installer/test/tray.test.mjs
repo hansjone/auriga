@@ -300,7 +300,12 @@ Set-ItemProperty -LiteralPath $env:TEST_REGISTRY -Name InstallLocation -Value $e
     const journal = join(base, 'journal.log');
     const opened = join(base, 'opened.log');
     const trayLog = join(base, 'home', 'logs', 'desktop-tray.log');
-    const env = { ...process.env, AURIGA_TEST_OPEN_LOG: opened };
+    const env = {
+      ...process.env,
+      AURIGA_TEST_OPEN_LOG: opened,
+      AURIGA_START_MENU_DIR: start,
+      AURIGA_DESKTOP_DIR: desktop,
+    };
     // Stand-in for runtime/cli.mjs: status, and a launcher speaking the control protocol.
     writeFileSync(
       join(version, 'auriga', 'runtime', 'cli.mjs'),
@@ -732,12 +737,21 @@ test(
     const bin = join(root, 'bin');
     mkdirSync(bin);
     copyFileSync(icon, join(bin, 'auriga.ico'));
-    const tray = compileTray(join(root, 'tray.exe'), icon);
+    const tray = compileTray(join(root, 'tray.exe'));
     const wizard = join(root, 'setup.exe');
-    compileStub(wizard, icon);
+    compileStub(wizard);
     const helper = compileHelper(join(root, 'auriga-win-helper.exe'));
-    // Inspect the actual x86 resources without launching either application
-    // or changing Windows preferences, shell registrations or shortcuts.
+    // Use only temporary links. A first upgrade by a legacy engine may need
+    // the newly launched tray to repair Start without any registration.
+    const menu = join(root, 'start');
+    const desktop = join(root, 'desktop');
+    mkdirSync(menu);
+    mkdirSync(desktop);
+    writeFileSync(join(bin, 'AurigaDesktop.exe'), 'fixture');
+    writeFileSync(
+      join(root, 'shell.json'),
+      JSON.stringify({ registryKey: 'AurigaMissing-' + process.pid }),
+    );
     const probe = spawnSync(
       join(
         process.env.SystemRoot,
@@ -787,7 +801,19 @@ test(
           $expected = if ([Microsoft.Win32.Registry]::GetValue($personalize,$keys[$surface],1) -eq 0) { $white } else { $black }
           $actual = $surfaceIcon.Invoke($null,@($env:AURIGA_HELPER,$root,$surface))
           if ($expected -ne $actual) { throw "wrong icon for $surface" }
+          if ($surface -eq 'shell') { $shellIcon = $expected }
         }
+        $shortcut = $tray.GetType('Auriga.Windows.DesktopShortcut')
+        $link = [IO.Path]::Combine($env:AURIGA_START_MENU_DIR, 'Auriga DSH.lnk')
+        $exe = [IO.Path]::Combine($root,'bin/AurigaDesktop.exe')
+        $shortcut.GetMethod('Save').Invoke($null,@($link,$exe,$root,'Fixture',$exe))
+        $type = $tray.GetType('TrayApp')
+        $app = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($type)
+        $instance = [Reflection.BindingFlags]'Instance, NonPublic'
+        $type.GetField('root',$instance).SetValue($app,$root)
+        $type.GetMethod('RefreshShellIntegration',$instance,$null,[Type[]]@(),$null).Invoke($app,@())
+        $updated = $shortcut.GetMethod('GetIcon').Invoke($null,@($link))
+        if ($updated -ne "$shellIcon,0") { throw "unregistered tray left Start at $updated" }
         [Console]::WriteLine([IO.Path]::GetFileName($black))
         [Console]::WriteLine([IO.Path]::GetFileName($white))
       `,
@@ -799,6 +825,8 @@ test(
           AURIGA_WIZARD: wizard,
           AURIGA_HELPER: helper,
           AURIGA_INVERSE: inverseIcon,
+          AURIGA_START_MENU_DIR: menu,
+          AURIGA_DESKTOP_DIR: desktop,
         },
         encoding: 'utf8',
         windowsHide: true,
