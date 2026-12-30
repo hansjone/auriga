@@ -1,9 +1,9 @@
 // Keep the inline styles first to reduce the single-file bundle's compressed size.
 import style from './panel.css?inline';
+import { element } from './market-ui';
+import { catalogStatus, DesktopCatalog } from './desktop-catalog';
 import { messages } from './messages';
 import { SkillPanel } from './SkillPanel';
-import { catalogStatus, DesktopCatalog } from './desktop-catalog';
-import { element } from './market-ui';
 import { canReadResources, type PanelContext } from './resources';
 
 /** Both resource kinds use the same authenticated catalog and installation view. */

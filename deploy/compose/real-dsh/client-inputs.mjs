@@ -28,6 +28,7 @@ const clientFiles = [
   'web/panel/vite.config.ts',
   'web/panel/DSH-MARKET-LICENSE.txt',
   'web/shared/tsconfig.json',
+  'web/shared/src/browserUuid.ts',
   'web/shared/src/category-strip.css',
   ...['category-strip', 'plugin-market', 'resource-metadata', 'locale'].map(
     (name) => 'web/shared/src/' + name + '.ts',

@@ -11,6 +11,13 @@ import { DesktopCatalog } from '../src/desktop-catalog';
 const id = (n: number) =>
   `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const wrappers: NativeWrapper[] = [];
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+function useHttpCrypto() {
+  vi.stubGlobal('crypto', {
+    getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+  });
+}
 afterEach(() => {
   wrappers.splice(0).forEach((w) => {
     w.element.destroy();
@@ -267,6 +274,7 @@ it.each([
 ])(
   'publishes a frozen private skill without manual bilingual fields ($atRoot, $importFile, $update)',
   async ({ atRoot, importFile, update }) => {
+    useHttpCrypto();
     const f = fixture('skill');
     const snapshotId = id(10);
     const importedSnapshotId = id(11);
@@ -370,7 +378,7 @@ it.each([
         author: 'Author',
         reason: 'Review',
         permissions: { tools: [], outboundHosts: [], dataAccess: [] },
-        key: expect.any(String),
+        key: expect.stringMatching(/^[0-9a-f]{32}$/),
         ...(update ? { packageId: f.pack.id } : {}),
       },
     ]);
@@ -4502,6 +4510,30 @@ it.each(['missing', 'unknown'] as const)(
   },
 );
 
+it('sends a portal plugin install on HTTP without crypto.randomUUID', async () => {
+  useHttpCrypto();
+  const f = fixture('plugin', { identity: desktopOwner, items: [] });
+  const w = await render('plugin', f.fetch, {
+    catalogSession: {
+      ownerId: desktopOwner.ownerId,
+      generation: 'a'.repeat(64),
+      portal: true,
+    },
+  });
+  const install = w.get('.resource-card-action');
+  expect(install.text()).toBe('Install');
+  await install.trigger('click');
+  await flushPromises();
+  const writes = f.requests.filter((r) => r.path === 'catalog/actions');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0]!.init?.body))).toMatchObject({
+    action: 'install',
+    packageId: f.pack.id,
+    versionId: f.version.id,
+    key: expect.stringMatching(uuidV4),
+  });
+});
+
 it('offers an optional persistent chat reload after a portal skill install', async () => {
   const f = fixture('skill', { identity: desktopOwner });
   const w = await render(
@@ -4890,6 +4922,7 @@ it('cancels overwrite update when the user declines confirm', async () => {
 });
 
 it('excludes overwrite upgrades from Update all', async () => {
+  useHttpCrypto();
   const verified = pluginUpgradeFixture();
   const verifiedB = pluginUpgradeFixture();
   Object.assign(verifiedB.pack, {
@@ -4938,29 +4971,28 @@ it('excludes overwrite upgrades from Update all', async () => {
   const packs = [verified.pack, verifiedB.pack, overwrite.pack];
   const rows = [verified.row, verifiedB.row, overwrite.row];
   const versions = [verified.version, verifiedB.version, overwrite.version];
-  const select = vi.fn<(input: { packageId: string }) => Promise<Response>>(
-    async (input) => {
-      const pack = packs.find((item) => item.id === input.packageId)!;
-      const version = versions.find((item) => item.packageId === pack.id)!;
-      const row = rows.find(
-        (item) => item.resource.identity.packageId === pack.id,
-      )!;
-      return json(
-        {
-          accepted: true,
-          installation: {
-            ...row,
-            state: 'applied',
-            pluginObservation: {
-              ...row.pluginObservation,
-              version: version.version,
-            },
+  type Update = { packageId: string; key: string };
+  const select = vi.fn<(input: Update) => Promise<Response>>(async (input) => {
+    const pack = packs.find((item) => item.id === input.packageId)!;
+    const version = versions.find((item) => item.packageId === pack.id)!;
+    const row = rows.find(
+      (item) => item.resource.identity.packageId === pack.id,
+    )!;
+    return json(
+      {
+        accepted: true,
+        installation: {
+          ...row,
+          state: 'applied',
+          pluginObservation: {
+            ...row.pluginObservation,
+            version: version.version,
           },
         },
-        202,
-      );
-    },
-  );
+      },
+      202,
+    );
+  });
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   const fetch = async (path: string, init?: RequestInit) => {
     if (path === 'catalog/installations')
@@ -4991,6 +5023,9 @@ it('excludes overwrite upgrades from Update all', async () => {
   expect(select.mock.calls.map(([input]) => input.packageId).sort()).toEqual(
     [verified.pack.id, verifiedB.pack.id].sort(),
   );
+  const keys = select.mock.calls.map(([input]) => input.key);
+  for (const key of keys) expect(key).toMatch(uuidV4);
+  expect(new Set(keys).size).toBe(2);
   confirm.mockRestore();
 });
 
