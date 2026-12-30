@@ -1,3 +1,4 @@
+import { browserUuid } from '../../shared/src/browserUuid';
 import { CategoryStrip } from '../../shared/src/category-strip';
 import { pickResourceText } from '../../shared/src/locale';
 import { type ResourceTagOptions } from '../../shared/src/resource-metadata';
@@ -1606,7 +1607,7 @@ export class SkillPanel {
     versionId: string,
     action: string,
     confirmation?: string,
-    key: string = crypto.randomUUID(),
+    key: string = browserUuid(),
     kind: 'plugin' | 'skill' = this.kind,
     upgrade: boolean | { from: string; overwriteSourceId?: string } = false,
   ): Promise<void> | undefined {
@@ -3175,7 +3176,7 @@ export class SkillPanel {
         const status = await desktop.requestInstall(
           pack,
           draft.reason,
-          (draft.key ??= crypto.randomUUID()),
+          (draft.key ??= browserUuid()),
         );
         this.#application = undefined;
         if (status === 'approved') {
@@ -5215,7 +5216,7 @@ export class SkillPanel {
                 author: sub.author.trim(),
                 reason: sub.reason.trim(),
                 permissions: { tools: [], outboundHosts: [], dataAccess: [] },
-                key: crypto.randomUUID().replaceAll('-', ''),
+                key: browserUuid().replaceAll('-', ''),
                 ...(sub.packageId ? { packageId: sub.packageId } : {}),
               },
               this.#controller?.signal,
@@ -5798,7 +5799,7 @@ export class SkillPanel {
                     targetId,
                     'install',
                     undefined,
-                    crypto.randomUUID(),
+                    undefined,
                     'plugin',
                     true,
                   );

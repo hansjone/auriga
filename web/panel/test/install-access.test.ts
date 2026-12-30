@@ -53,6 +53,7 @@ const approval = (n: number, approvalVersionId = id(200 + n)) => ({
 });
 let w: NativeWrapper;
 afterEach(() => {
+  vi.unstubAllGlobals();
   if (!w) return;
   const session = w.element.context?.catalogSession;
   w.unmount();
@@ -792,6 +793,9 @@ it('explains a compatibility reapproval without server copy and waits for the ap
 });
 
 it('submits a scoped, trimmed reason once, retains the key on retry and refreshes approval', async () => {
+  vi.stubGlobal('crypto', {
+    getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+  });
   const items = [pack(4, 'requestable')];
   let failed = true;
   const { calls, bodies } = await open(items, {
