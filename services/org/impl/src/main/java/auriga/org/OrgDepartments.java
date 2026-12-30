@@ -31,7 +31,7 @@ final class OrgDepartments {
           SELECT b.id FROM uac_employee_binding b
           JOIN member m ON m.tenant_id=b.tenant_id AND m.id=b.account_id
           WHERE b.tenant_id=? AND b.provider_id=? AND b.account_id=? AND b.employee=?
-            AND b.department_generation<? AND m.status='active' FOR UPDATE OF b
+            AND b.department_generation<? AND m.status<>'offboarded' FOR UPDATE OF b
           """,
                   (rs, i) -> rs.getObject(1, UUID.class),
                   tenant,
@@ -158,6 +158,24 @@ final class OrgDepartments {
       JOIN member m ON m.tenant_id=b.tenant_id AND m.id=b.account_id AND m.status='active'
       WHERE d.tenant_id=?
       """;
+
+  // A disabled account has no automatic rows. Check the groups it would
+  // regain before publishing events or enabling it.
+  void checkEnable(UUID actor, UUID account) {
+    var groups =
+        store
+            .jdbc()
+            .query(
+                """
+      SELECT DISTINCT d.group_id FROM group_department d
+      JOIN uac_employee_binding b ON b.tenant_id=d.tenant_id AND b.department_id=d.department_id
+      WHERE d.tenant_id=? AND b.account_id=?
+      """,
+                (rs, i) -> rs.getObject(1, UUID.class),
+                store.tenantId(),
+                account);
+    for (UUID group : groups) org.ensureGrantAllowed(actor, null, group);
+  }
 
   boolean managed(UUID group, UUID account) {
     return Boolean.TRUE.equals(

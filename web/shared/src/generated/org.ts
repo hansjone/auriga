@@ -1551,6 +1551,15 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description 当前仍符合部门关联，需先解除相应关联。 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
     };
   };
   listPermissions: {

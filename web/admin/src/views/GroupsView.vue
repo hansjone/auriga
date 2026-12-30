@@ -303,7 +303,11 @@ function openDepartments() {
   notice.value = '';
   departmentsOpen.value = true;
 }
-function changeDepartments(departments: GroupDepartment[], linked: boolean) {
+function changeDepartments(
+  departments: GroupDepartment[],
+  linked: boolean,
+  names: string,
+) {
   const group = selected.value;
   if (
     !group ||
@@ -314,7 +318,6 @@ function changeDepartments(departments: GroupDepartment[], linked: boolean) {
     !departments.length
   )
     return;
-  const names = departments.map((d) => d.name).join('、');
   const prompt = linked
     ? t('linkDepartmentConfirm', { names, group: group.name })
     : t('unlinkDepartmentConfirm', { name: names, group: group.name });

@@ -455,6 +455,11 @@ paths:
       x-permission: org.groups.write
       responses:
         '204': { description: 已移出 }
+        '409':
+          description: 当前仍符合部门关联，需先解除相应关联。
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
 
   # ---------------- 权限和角色 ----------------
   /admin/permissions:

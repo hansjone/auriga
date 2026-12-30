@@ -465,6 +465,7 @@ public final class OrgService {
           var m = store.member(accountId).orElseThrow(() -> OrgError.error("not_found", 404));
           OrgError.require("disabled".equals(m.status()), "conflict", 409);
           ensureMemberManagementAllowed(actor, accountId);
+          departments.checkEnable(actor, accountId);
           var updated =
               new OrgStore.MemberRow(
                   m.id(),

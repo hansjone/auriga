@@ -171,16 +171,22 @@ final class UacWorker
   private void projectDepartments() {
     var policy = hooks.get();
     if (policy == null) return;
-    for (var row : store.tx(store::pendingDepartments)) {
-      if (row.employee() != null && row.department() != null && !row.department().isBlank()) {
-        policy.uacDepartment(
-            row.provider(),
-            row.account(),
-            row.employee(),
-            row.generation(),
-            row.department().strip());
+    for (var row : store.tx(() -> store.pendingDepartments(uac.clock.instant()))) {
+      try {
+        if (row.employee() != null && row.department() != null && !row.department().isBlank()) {
+          policy.uacDepartment(
+              row.provider(),
+              row.account(),
+              row.employee(),
+              row.generation(),
+              row.department().strip());
+        }
+        store.tx(() -> store.departmentProjected(row.id()));
+      } catch (RuntimeException e) {
+        store.tx(() -> store.deferDepartment(row.id(), uac.clock.instant().plusSeconds(30)));
+        LoggerFactory.getLogger(UacWorker.class)
+            .warn("UAC department record deferred ({})", e.getClass().getSimpleName());
       }
-      store.tx(() -> store.departmentProjected(row.id()));
     }
   }
 

@@ -1097,6 +1097,24 @@ describe('group management', () => {
     expect(wrapper!.text()).toContain('部门关联已更新');
     expect(calls.some((c) => c.path.includes('/admin/members?'))).toBe(false);
   });
+  it('distinguishes companies with the same department name at confirmation', async () => {
+    intercept = (path) =>
+      path === departmentPath
+        ? Promise.resolve(
+            json({
+              items: [
+                department,
+                { ...department, id: 'second', providerId: 'other-company' },
+              ],
+            }),
+          )
+        : undefined;
+    await openDepartments();
+    await wrapper!.findAll('.department input')[1].setValue(true);
+    await click('关联所选部门（1）');
+    expect(wrapper!.text()).toContain('研发部 (other-company)');
+    expect(writes()).toHaveLength(0);
+  });
   it('marks department membership and confirms unlinking instead of removing individuals', async () => {
     members[0].groupIds = [groupId];
     members[0].viaDepartment = true;

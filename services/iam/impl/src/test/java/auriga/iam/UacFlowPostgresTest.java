@@ -2524,15 +2524,33 @@ class UacFlowPostgresTest {
           .uacDepartment(provider, f.account, "001Ab", 1L, "Test department");
       f.run();
       assertFalse(f.session(sid).has("departmentProjected"));
+      f.departmentStatus.set(500);
+      f.login();
+      f.run();
+      assertFalse(f.session(sid).has("departmentProjected"));
+      f.time.advance(31);
       f.run();
       f.run();
       verify(f.hooks, times(2)).uacDepartment(provider, f.account, "001Ab", 1L, "Test department");
       assertTrue(f.session(sid).path("departmentProjected").asBoolean());
-      assertEquals(1, f.departments.get());
-      f.departmentStatus.set(500);
+      assertEquals(2, f.departments.get());
+      verify(f.hooks, times(2)).uacDepartment(any(), any(), any(), anyLong(), any());
+    }
+  }
+
+  @Test
+  void departmentBackfillSkipsSupersededSuccesses() throws Exception {
+    try (var f = new Fixture("token-verify", 3)) {
       f.login();
       f.run();
-      verify(f.hooks, times(2)).uacDepartment(any(), any(), any(), anyLong(), any());
+      f.login();
+      f.run();
+      f.worker.hooks(() -> f.hooks);
+      f.run();
+      verify(f.hooks)
+          .uacDepartment(UUID.fromString(f.provider), f.account, "001Ab", 2L, "Test department");
+      verify(f.hooks, times(1)).uacDepartment(any(), any(), any(), anyLong(), any());
+      assertEquals(2, f.departments.get());
     }
   }
 

@@ -1739,7 +1739,7 @@ export interface components {
       /** @enum {string} */
       state: 'authenticated' | 'additional_step_required' | 'scan_required';
     };
-    /** @description 当前认证会话的展示资料。purpose固定login_info。available时必须具有department和updatedAt，pending/unavailable时省略department，由生产方执行状态关联校验。该资料不参与授权或复验截止计算。 */
+    /** @description 当前认证会话的展示资料。purpose固定login_info。available时必须具有department和updatedAt，pending/unavailable时省略department，由生产方执行状态关联校验。客户端展示值不能用于授权或复验截止计算。组织服务仅按管理员配置的部门关联和服务端核验的员工绑定同步分组。 */
     UacLoginInfo: {
       /** @constant */
       purpose: 'login_info';

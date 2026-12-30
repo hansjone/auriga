@@ -77,6 +77,7 @@ class OrgGroupHierarchyTest {
           store.jdbc().update("DELETE FROM role_binding WHERE tenant_id=?", TENANT);
           store.jdbc().update("DELETE FROM \"group\" WHERE tenant_id=?", TENANT);
           store.jdbc().update("DELETE FROM member WHERE tenant_id=?", TENANT);
+          store.jdbc().update("DELETE FROM department WHERE tenant_id=?", TENANT);
           insertMember(owner);
           bindRole(owner, OrgIds.ROLE_OWNER);
           svc.getEffectivePermissions(owner); // Commit catalog registration before racing writers.
@@ -156,6 +157,63 @@ class OrgGroupHierarchyTest {
           assertEquals(0, get(group).path("memberCount").asInt());
           return null;
         });
+  }
+
+  @Test
+  void enabledMemberUsesLatestVerifiedDepartmentAndChecksRestoredPermissions() {
+    UUID provider = UuidV7.next(), member = UuidV7.next(), operator = UuidV7.next();
+    UUID original = create("original", null), restricted = create("restricted", null);
+    store.tenant(
+        TENANT,
+        () -> {
+          insertMember(operator);
+          bindRole(operator, OrgIds.ROLE_ADMIN);
+          insertMember(member);
+          store
+              .jdbc()
+              .update(
+                  "INSERT INTO uac_employee_binding(id,tenant_id,provider_id,employee,account_id,verified_by,verified_at) VALUES(?,?,?,?,?,?,now())",
+                  UuidV7.next(),
+                  TENANT,
+                  provider,
+                  "001",
+                  member,
+                  owner);
+          return store
+              .jdbc()
+              .update(
+                  "INSERT INTO role_binding (id,tenant_id,role_id,subject_type,subject_id,granted_by) VALUES (?,?,?,'group',?,?)",
+                  UuidV7.next(),
+                  TENANT,
+                  OrgIds.ROLE_OWNER,
+                  restricted,
+                  owner);
+        });
+    var hooks = new OrgIdentityPolicyHooks(svc);
+    asActor(
+        owner,
+        () -> {
+          hooks.uacDepartment(provider, member, "001", 1, "A");
+          UUID a =
+              UUID.fromString(
+                  svc.departments.list(original).path("items").get(0).path("id").asString());
+          svc.changeDepartments(original, List.of(a), true);
+          svc.disableMember(member, "test");
+          hooks.uacDepartment(provider, member, "001", 2, "B");
+          UUID b =
+              UUID.fromString(
+                  svc.departments.list(restricted).path("items").get(1).path("id").asString());
+          svc.changeDepartments(restricted, List.of(b), true);
+          assertEquals(0, get(restricted).path("memberCount").asInt());
+          return null;
+        });
+    int before = eventCount.get();
+    assertError("org.grant_exceeds_own", () -> asActor(operator, () -> svc.enableMember(member)));
+    assertEquals(before, eventCount.get());
+    assertEquals(0, get(restricted).path("memberCount").asInt());
+    asActor(owner, () -> svc.enableMember(member));
+    assertEquals(1, get(restricted).path("memberCount").asInt());
+    assertEquals(0, get(original).path("memberCount").asInt());
   }
 
   @Test

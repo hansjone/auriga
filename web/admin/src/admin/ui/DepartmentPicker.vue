@@ -11,7 +11,7 @@ const props = defineProps<{ group: Group; locked: boolean; error: string }>();
 const emit = defineEmits<{
   close: [];
   denied: [message: string];
-  change: [departments: GroupDepartment[], linked: boolean];
+  change: [departments: GroupDepartment[], linked: boolean, names: string];
 }>();
 const { t } = useAdminI18n();
 const query = ref('');
@@ -36,6 +36,12 @@ const duplicateNames = computed(() => {
   }
   return duplicates;
 });
+function change(rows: GroupDepartment[], linked: boolean) {
+  const names = rows.map((d) =>
+    duplicateNames.value.has(d.name) ? `${d.name} (${d.providerId})` : d.name,
+  );
+  emit('change', rows, linked, names.join('、'));
+}
 let active = true;
 onBeforeUnmount(() => {
   active = false;
@@ -111,7 +117,7 @@ async function load() {
             link
             type="danger"
             :disabled="locked"
-            @click="emit('change', [d], false)"
+            @click="change([d], false)"
             >{{ t('unlinkDepartment') }}</ElButton
           >
         </div>
@@ -127,7 +133,7 @@ async function load() {
       <ElButton
         type="primary"
         :disabled="locked || !selected.length"
-        @click="emit('change', selected, true)"
+        @click="change(selected, true)"
       >
         {{ t('linkDepartments', { count: String(selected.length) }) }}
       </ElButton>
