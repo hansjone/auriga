@@ -319,10 +319,12 @@ nav {
 .resource-refresh svg {
   display: block;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .resource-refresh.is-loading svg {
-    animation: resource-refresh-spin 900ms linear 150ms infinite;
-  }
+.resource-refresh.is-turning svg,
+.resource-refresh.is-loading svg {
+  animation: resource-refresh-spin 600ms linear;
+}
+.resource-refresh.is-loading svg {
+  animation-iteration-count: infinite;
 }
 @keyframes resource-refresh-spin {
   to {

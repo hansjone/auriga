@@ -3578,6 +3578,47 @@ it.each(['open', 'retry'])(
   },
 );
 
+it.each([200, 503])(
+  'shows manual market refresh until the read settles (%i)',
+  async (status) => {
+    const f = desktopFixture();
+    let refreshing = false;
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => (finish = resolve));
+    const w = await render(
+      'plugin',
+      async (path, init) => {
+        if (refreshing && path.startsWith('catalog/packages?')) return pending;
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    refreshing = true;
+    const button = w.get('button.resource-refresh')
+      .element as HTMLButtonElement;
+    button.click();
+    expect(button.classList.contains('is-turning')).toBe(true);
+    await flushPromises();
+    expect(button.disabled).toBe(true);
+    expect(button.classList.contains('is-loading')).toBe(true);
+    if (status === 503) {
+      button.dispatchEvent(new Event('animationiteration'));
+      expect(button.classList.contains('is-turning')).toBe(false);
+      expect(button.classList.contains('is-loading')).toBe(true);
+    }
+    finish(json({ items: [], total: 0 }, status));
+    await flushPromises();
+    expect(w.get('button.resource-refresh').element).toBe(button);
+    expect(button.disabled).toBe(false);
+    expect(button.classList.contains('is-loading')).toBe(false);
+    if (status === 200) {
+      expect(button.classList.contains('is-turning')).toBe(true);
+      button.dispatchEvent(new Event('animationend'));
+      expect(button.classList.contains('is-turning')).toBe(false);
+    }
+  },
+);
+
 it('keeps filters enabled during the desktop read after a successful like', async () => {
   const f = desktopFixture();
   const pack = {
