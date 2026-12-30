@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMemberNames } from '../../admin/useMemberNames';
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
@@ -52,6 +53,11 @@ const changed = computed(
 );
 const blocked = computed(() => invalidId.value || changed.value);
 const page = shallowRef<Awaited<ReturnType<typeof installApi.list>>>();
+const memberName = useMemberNames(() =>
+  actor.value?.permissions.includes('org.members.read')
+    ? (page.value?.items.map((row) => row.decidedBy) ?? [])
+    : [],
+);
 const hasEndedPluginGrant = computed(() =>
   page.value?.items.some(
     (row) =>
@@ -395,7 +401,7 @@ onBeforeUnmount(() => {
                   {{ row.decisionReason }}
                 </div>
                 <small v-if="row.decidedBy"
-                  >{{ t('installDecidedBy') }}
+                  >{{ t('installDecidedBy') }} {{ memberName(row.decidedBy) }}
                   <AdminCopyableId
                     :value="row.decidedBy"
                     compact
