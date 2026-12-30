@@ -2132,7 +2132,14 @@ export class SkillPanel {
   #refreshButton() {
     const button = element('button', undefined, 'resource-refresh');
     button.type = 'button';
-    button.onclick = () => void this.#load({ force: true });
+    // Keep the first turn visible even if the read finishes before the next paint.
+    const finishTurn = () => button.classList.remove('is-turning');
+    button.addEventListener('animationend', finishTurn);
+    button.addEventListener('animationiteration', finishTurn);
+    button.onclick = () => {
+      button.classList.add('is-turning');
+      void this.#load({ force: true });
+    };
     button.setAttribute(
       'aria-label',
       (button.title = this.#text('刷新', 'Refresh')),
