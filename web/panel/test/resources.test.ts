@@ -3582,17 +3582,18 @@ it.each([200, 503])(
   'shows manual market refresh until the read settles (%i)',
   async (status) => {
     const f = desktopFixture();
-    let pending: Promise<Response> | undefined;
+    let refreshing = false;
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => (finish = resolve));
     const w = await render(
       'plugin',
       async (path, init) => {
-        if (pending && path.startsWith('catalog/packages?')) return pending;
+        if (refreshing && path.startsWith('catalog/packages?')) return pending;
         return f.fetch(path, init);
       },
       { catalogSession: { ownerId: desktopOwner.ownerId } },
     );
-    let finish!: (response: Response) => void;
-    pending = new Promise((resolve) => (finish = resolve));
+    refreshing = true;
     const button = w.get('button.resource-refresh')
       .element as HTMLButtonElement;
     button.click();
