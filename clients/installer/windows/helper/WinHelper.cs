@@ -105,6 +105,38 @@ static class WinHelper
         public string szExeFile;
     }
 
+    static void RefreshLinks(string root, List<string> owned)
+    {
+        object raw = null;
+        try
+        {
+            string path = Path.Combine(root, "shell.json");
+            if (File.Exists(path))
+            {
+                var shell = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
+                if (shell != null) shell.TryGetValue("shortcuts", out raw);
+            }
+        }
+        catch (Exception) { /* Still check the standard per-user locations. */ }
+        var links = Auriga.Windows.DesktopShortcut.RecordedLinks(raw);
+        Auriga.Windows.DesktopShortcut.RefreshIcons(root, links, Console.Error.WriteLine, owned);
+    }
+
+    // Like shortcut-save, invoked within the installer's shell integration
+    // section. Report verified links so a lost inventory can be reconstructed.
+    static int IntegrateShortcutIcons(string root, string menu, string desktop)
+    {
+        Environment.SetEnvironmentVariable("AURIGA_START_MENU_DIR", menu);
+        Environment.SetEnvironmentVariable("AURIGA_DESKTOP_DIR", desktop);
+        var owned = new List<string>();
+        RefreshLinks(root, owned);
+        // CLM may not be able to select UTF-8 for native stdout.
+        string result = Json.Serialize(new { shortcuts = owned });
+        Console.WriteLine(System.Text.RegularExpressions.Regex.Replace(result,
+            @"[^\u0000-\u007F]", m => "\\u" + ((int)m.Value[0]).ToString("x4")));
+        return 0;
+    }
+
     // Repair existing links even when an in-app upgrade has not restarted
     // the tray. A busy shell is handled by its next normal refresh.
     static int RefreshShortcutIcons(string root)
@@ -117,19 +149,7 @@ static class WinHelper
             if (!held) return 0;
             try
             {
-                object raw = null;
-                try
-                {
-                    string path = Path.Combine(root, "shell.json");
-                    if (File.Exists(path))
-                    {
-                        var shell = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
-                        if (shell != null) shell.TryGetValue("shortcuts", out raw);
-                    }
-                }
-                catch (Exception) { /* Still check the standard per-user locations. */ }
-                var links = Auriga.Windows.DesktopShortcut.RecordedLinks(raw);
-                Auriga.Windows.DesktopShortcut.RefreshIcons(root, links, Console.Error.WriteLine);
+                RefreshLinks(root, null);
                 return 0;
             }
             finally { mutex.ReleaseMutex(); }
@@ -144,7 +164,7 @@ static class WinHelper
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: auriga-win-helper.exe <ntfs-check|boot-id|proc-list|proc-info|protect-python|grant-modify|startup-probe|shortcut-get|shortcut-save|shortcut-icon|shortcut-refresh|shortcut-get-icon|list-zip|extract-zip> ...");
+            Console.Error.WriteLine("usage: auriga-win-helper.exe <ntfs-check|boot-id|proc-list|proc-info|protect-python|grant-modify|startup-probe|shortcut-get|shortcut-save|shortcut-icon|shortcut-refresh|shortcut-integrate|shortcut-get-icon|list-zip|extract-zip> ...");
             return 2;
         }
         try
@@ -181,10 +201,12 @@ static class WinHelper
                     Auriga.Windows.DesktopShortcut.Save(args[1], args[2], args[3], args[4], args.Length >= 6 ? args[5] : "");
                     return 0;
                 case "shortcut-refresh":
-                    if (args.Length < 2 || args.Length > 4 || !Path.IsPathRooted(args[1])) return 2;
-                    if (args.Length >= 3) Environment.SetEnvironmentVariable("AURIGA_START_MENU_DIR", args[2]);
-                    if (args.Length == 4) Environment.SetEnvironmentVariable("AURIGA_DESKTOP_DIR", args[3]);
+                    if (args.Length != 2 || !Path.IsPathRooted(args[1])) return 2;
                     return RefreshShortcutIcons(Path.GetFullPath(args[1]));
+                case "shortcut-integrate":
+                    if (args.Length < 3 || args.Length > 4 || !Path.IsPathRooted(args[1]) ||
+                        !Path.IsPathRooted(args[2]) || (args.Length == 4 && !string.IsNullOrEmpty(args[3]) && !Path.IsPathRooted(args[3]))) return 2;
+                    return IntegrateShortcutIcons(Path.GetFullPath(args[1]), args[2], args.Length == 4 ? args[3] : null);
                 case "shortcut-icon":
                     if (args.Length < 2) return 2;
                     Console.WriteLine(Path.GetFileName(args.Length >= 3 && args[2] == "apps"

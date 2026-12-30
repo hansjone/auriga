@@ -212,7 +212,7 @@ namespace Auriga.Windows
         // Called after an upgrade/rollback commits and on tray startup or a
         // theme change. Only the icon is updated. No creation, retargeting or
         // removal is allowed here, even when registration is missing.
-        public static string RefreshIcons(string root, List<string> recorded, Action<string> warn)
+        public static string RefreshIcons(string root, List<string> recorded, Action<string> warn, List<string> owned = null)
         {
             string icon = CacheIcon(root);
             if (!File.Exists(icon)) return icon;
@@ -228,14 +228,14 @@ namespace Auriga.Windows
                     if (string.IsNullOrEmpty(path) || !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
                         !Path.IsPathRooted(path) || !File.Exists(path) ||
                         (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
-                    SetIcon(path, exe, cmd, icon);
+                    if (SetIcon(path, exe, cmd, icon) && owned != null) owned.Add(path);
                 }
                 catch (Exception e) { warn("shortcut icon refresh failed: " + e.Message); }
             }
             return icon;
         }
 
-        static void SetIcon(string path, string exe, string cmd, string icon)
+        static bool SetIcon(string path, string exe, string cmd, string icon)
         {
             var link = (IShellLinkW)new ShellLink();
             try
@@ -243,11 +243,12 @@ namespace Auriga.Windows
                 var file = (IPersistFile)link;
                 file.Load(path, 0);
                 string target = PathFrom(link);
-                if (!Path.IsPathRooted(target) || (!SamePath(target, exe) && !SamePath(target, cmd))) return;
-                if (String.Equals(IconFrom(link), icon + ",0", StringComparison.OrdinalIgnoreCase)) return;
+                if (!Path.IsPathRooted(target) || (!SamePath(target, exe) && !SamePath(target, cmd))) return false;
+                if (String.Equals(IconFrom(link), icon + ",0", StringComparison.OrdinalIgnoreCase)) return true;
                 link.SetIconLocation(icon, 0);
                 file.Save(path, true);
                 NotifyShellUpdated(path, true);
+                return true;
             }
             finally { Marshal.FinalReleaseComObject(link); }
         }

@@ -1443,12 +1443,17 @@ static class Setup
         var result = new List<string>();
         object value;
         if (map == null || !map.TryGetValue(key, out value) || value == null) return result;
+        if (value is string)
+        {
+            result.Add((string)value);
+            return result;
+        }
         var arr = value as object[];
         if (arr != null)
         {
             foreach (object item in arr)
             {
-                string s = item != null ? Convert.ToString(item) : null;
+                string s = item as string;
                 if (!string.IsNullOrEmpty(s)) result.Add(s);
             }
             return result;
@@ -1458,7 +1463,7 @@ static class Setup
         {
             foreach (object item in list)
             {
-                string s = item != null ? Convert.ToString(item) : null;
+                string s = item as string;
                 if (!string.IsNullOrEmpty(s)) result.Add(s);
             }
         }
@@ -1632,7 +1637,6 @@ static class Setup
 
         string stateFile = Path.Combine(installDir, "install.json");
         bool upgrading = File.Exists(FileSystemPath(stateFile));
-        Dictionary<string, object> oldShell = upgrading ? ReadJsonObject(Path.Combine(installDir, "shell.json")) : null;
 
         if (string.IsNullOrEmpty(dataHome))
         {
@@ -1656,21 +1660,6 @@ static class Setup
             desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if (!string.IsNullOrEmpty(desktopDir))
             desktopDir = ResolveFullPathArg(desktopDir);
-
-        string payloadHelper = Path.Combine(payload, "auriga", "runtime", "auriga-win-helper.exe");
-        if (oldShell != null && !explicitNoDesktopShortcut && !string.IsNullOrEmpty(desktopDir))
-        {
-            bool hadDesktopLink = false;
-            foreach (string existingLink in GetStringListField(oldShell, "shortcuts"))
-            {
-                if (!existingLink.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!File.Exists(FileSystemPath(existingLink))) continue;
-                if (!SameWindowsPath(Path.GetDirectoryName(existingLink), desktopDir)) continue;
-                string target = ReadShortcutTargetViaHelper(payloadHelper, existingLink);
-                if (IsLauncherTarget(target, installDir)) { hadDesktopLink = true; break; }
-            }
-            noDesktopShortcut = !hadDesktopLink;
-        }
 
         var cliArgs = new List<string> { cliMjs, "install", "--payload", payload, "--root", installDir, "--data-home", dataHome };
         if (progress) cliArgs.Add("--progress");
@@ -1739,13 +1728,33 @@ static class Setup
             string removeTarget = Path.Combine(installDir, "bin", "uninstall.cmd");
             string suffix = RootHashSuffix(installDir);
             var links = new List<string>();
+            Dictionary<string, object> oldShell = null;
+            if (upgrading)
+            {
+                // Only this optional inventory is recoverable. Read it after
+                // the core switch, under the same lock as shell.json writes.
+                try { oldShell = ReadJsonObject(Path.Combine(installDir, "shell.json")); }
+                catch (Exception) { log("warn: Checking existing shortcuts by target (unreadable shell.json)."); }
+                try
+                {
+                    string output;
+                    string[] request = { "shortcut-integrate", installDir, startMenuDir, desktopDir ?? "" };
+                    if (RunHelperCapture(installedHelper, request, out output, 5000) == 0)
+                    {
+                        var found = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(output);
+                        links.AddRange(GetStringListField(found, "shortcuts"));
+                    }
+                    else log("warn: Shortcut refresh deferred until tray startup.");
+                }
+                catch (Exception) { log("warn: Could not recover previous shortcut locations."); }
+            }
 
             if (oldShell != null)
             {
                 foreach (string existingLink in GetStringListField(oldShell, "shortcuts"))
                 {
                     if (!existingLink.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (!File.Exists(FileSystemPath(existingLink))) continue;
+                    if (!File.Exists(FileSystemPath(existingLink)) || links.Exists(x => SameWindowsPath(x, existingLink))) continue;
                     string target = ReadShortcutTargetViaHelper(installedHelper, existingLink);
                     if (IsLauncherTarget(target, installDir))
                     {
@@ -1759,6 +1768,9 @@ static class Setup
                     }
                 }
             }
+
+            if (upgrading && !explicitNoDesktopShortcut && !string.IsNullOrEmpty(desktopDir))
+                noDesktopShortcut = !links.Exists(link => SameWindowsPath(Path.GetDirectoryName(link), desktopDir));
 
             if (!noShortcuts && !string.IsNullOrEmpty(installedHelper) && File.Exists(FileSystemPath(installedHelper)))
             {
