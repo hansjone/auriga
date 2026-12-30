@@ -917,6 +917,25 @@ class OrgCoreTest {
     return owner;
   }
 
+  @Test
+  void auditNamesMatchLiteralFragmentsAndResolveRequestedIdsOnly() {
+    var first = UuidV7.next();
+    var second = UuidV7.next();
+    var names = new OrgMemberNames(store);
+    store.tenant(
+        TENANT,
+        () -> {
+          insertMember(first, "Aa_%1");
+          insertMember(second, "aa_%2");
+          insertMember(UuidV7.next(), "aaXYZ");
+          assertEquals(java.util.Set.of(first, second), names.matching("aA_%"));
+          assertEquals(
+              java.util.Map.of(first.toString(), "Aa_%1"),
+              names.byId(java.util.Set.of(first, UuidV7.next())));
+          return null;
+        });
+  }
+
   private void insertMember(UUID id, String name) {
     store.insertMember(
         new OrgStore.MemberRow(

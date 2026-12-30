@@ -80,6 +80,7 @@ async function query(cursor?: string, back = false) {
     allowed.value = true;
     const normalized = {
       ...filters,
+      actor: filters.actor.trim(),
       from: filters.from ? new Date(filters.from).toISOString() : '',
       to: filters.to ? new Date(filters.to).toISOString() : '',
     };
@@ -231,7 +232,7 @@ onMounted(applyLink);
         }}<input
           v-model="filters.actor"
           name="actor"
-          placeholder="ID"
+          :placeholder="canReadMembers ? t('actorHint') : 'ID'"
           maxlength="200"
       /></label>
       <label

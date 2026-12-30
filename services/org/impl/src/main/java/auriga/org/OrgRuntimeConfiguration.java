@@ -104,6 +104,11 @@ public class OrgRuntimeConfiguration {
   }
 
   @Bean
+  auriga.org.api.MemberNames memberNames(OrgStore store) {
+    return new OrgMemberNames(store);
+  }
+
+  @Bean
   OrgService orgService(
       OrgStore store,
       org.springframework.beans.factory.ListableBeanFactory beans,
