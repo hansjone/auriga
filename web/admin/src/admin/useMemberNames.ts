@@ -40,17 +40,30 @@ export function useMemberNames(ids: () => (string | undefined)[]) {
   return (id?: string) => (id ? names.value.get(id) : undefined);
 }
 
-export function useAuditActor(
+function targetAccount(target: AuditEvent['target']) {
+  if (target?.type === 'account' || target?.type === 'member') return target.id;
+}
+
+export function useAuditNames(
   rows: () => AuditEvent[],
   canRead: () => boolean,
+  includeTargets = false,
 ) {
   const name = useMemberNames(() =>
     canRead()
-      ? rows().map(({ actor }) =>
+      ? rows().flatMap(({ actor, target }) => [
           actor.type === 'user' ? actor.id : undefined,
-        )
+          includeTargets && !target?.name ? targetAccount(target) : undefined,
+        ])
       : [],
   );
-  return (actor: AuditEvent['actor']) =>
-    (actor.type === 'user' && name(actor.id)) || actor.id || actor.type || '—';
+  return {
+    actorLabel: (actor: AuditEvent['actor']) =>
+      (actor.type === 'user' && name(actor.id)) ||
+      actor.id ||
+      actor.type ||
+      '—',
+    targetLabel: (target: AuditEvent['target']) =>
+      target?.name || name(targetAccount(target)) || target?.id || '—',
+  };
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useAuditActor } from '../admin/useMemberNames';
+import { useAuditNames } from '../admin/useMemberNames';
 import AdminPageSummary from '../admin/ui/AdminPageSummary.vue';
 import { routeLocationKey } from 'vue-router';
 import { inject, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
@@ -23,9 +23,10 @@ const filters = reactive<AuditFilters>({
 const rows = ref<AuditEvent[]>([]),
   selected = ref<AuditEvent>();
 const canReadMembers = ref(false);
-const actorLabel = useAuditActor(
+const { actorLabel, targetLabel } = useAuditNames(
   () => rows.value,
   () => canReadMembers.value,
+  true,
 );
 const loading = ref(false),
   error = ref(''),
@@ -284,7 +285,7 @@ onMounted(applyLink);
             <td>{{ new Date(row.time).toLocaleString() }}</td>
             <td :title="row.actor.id">{{ actorLabel(row.actor) }}</td>
             <td>{{ row.action }}</td>
-            <td>{{ row.target?.name || row.target?.id || '—' }}</td>
+            <td :title="row.target?.id">{{ targetLabel(row.target) }}</td>
             <td>{{ t(row.result) }}</td>
             <td>{{ row.actor.ip || '—' }}</td>
             <td class="trace">{{ row.traceId || '—' }}</td>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useAuditActor } from '../admin/useMemberNames';
+import { useAuditNames } from '../admin/useMemberNames';
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElButton } from 'element-plus';
@@ -231,7 +231,7 @@ const canOpenAudit = computed(
 );
 
 const canReadMembers = ref(false);
-const actorLabel = useAuditActor(
+const { actorLabel } = useAuditNames(
   () => data.value.audit.data ?? [],
   () => canReadMembers.value,
 );

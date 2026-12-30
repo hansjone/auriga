@@ -156,9 +156,19 @@ it('resolves visible user actors once, keeps device identities and original audi
     >);
   vi.spyOn(auditApi, 'list').mockResolvedValue({
     items: [
-      userRow,
-      { ...userRow, id: 'second' },
-      { ...row, id: 'device', actor: { type: 'device', id: account } },
+      { ...userRow, target: { type: 'account', id: account } },
+      { ...userRow, id: 'second', target: { type: 'member', id: account } },
+      {
+        ...row,
+        id: 'device',
+        actor: { type: 'device', id: account },
+        target: { type: 'device', id: account },
+      },
+      {
+        ...userRow,
+        id: 'named',
+        target: { type: 'member', id: account, name: '原始名称' },
+      },
     ],
   });
   vi.spyOn(auditApi, 'detail').mockResolvedValue(userRow);
@@ -167,7 +177,10 @@ it('resolves visible user actors once, keeps device identities and original audi
   expect(lookup).toHaveBeenCalledTimes(1);
   expect(lookup).toHaveBeenCalledWith(account);
   expect(w.findAll('tbody td:nth-child(2)').map((cell) => cell.text())).toEqual(
-    ['张三', '张三', account],
+    ['张三', '张三', account, '张三'],
+  );
+  expect(w.findAll('tbody td:nth-child(4)').map((cell) => cell.text())).toEqual(
+    ['张三', '张三', account, '原始名称'],
   );
   expect(w.get('tbody td:nth-child(2)').attributes('title')).toBe(account);
   await w.get('[data-detail]').trigger('click');
