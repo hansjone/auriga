@@ -2,6 +2,9 @@ import type { OrgComponents, OrgPaths } from '@auriga/shared';
 import { apiClient } from '../api';
 
 export type Group = OrgComponents['schemas']['Group'];
+export type GroupDepartment = OrgComponents['schemas']['GroupDepartment'];
+type DepartmentChange =
+  OrgPaths['/admin/groups/{groupId}/departments']['post']['requestBody']['content']['application/json'];
 export type GroupInput = OrgComponents['schemas']['GroupInput'];
 export type Invitation = OrgComponents['schemas']['Invitation'];
 export type InvitationInput = OrgComponents['schemas']['InvitationInput'];
@@ -46,6 +49,12 @@ export const orgAdminApi = {
   groups: () => apiClient.get<GroupList>(`${base}/groups`),
   group: (groupId: string) =>
     apiClient.get<Group>(`${base}/groups/${id(groupId)}`),
+  groupDepartments: (groupId: string) =>
+    apiClient.get<{ items: GroupDepartment[] }>(
+      `${base}/groups/${id(groupId)}/departments`,
+    ),
+  changeDepartments: (groupId: string, change: DepartmentChange) =>
+    apiClient.post<void>(`${base}/groups/${id(groupId)}/departments`, change),
   createGroup: (body: GroupInput) =>
     apiClient.post<Group>(`${base}/groups`, body),
   updateGroup: (groupId: string, body: GroupInput) =>

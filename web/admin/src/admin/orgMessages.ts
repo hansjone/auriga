@@ -91,6 +91,24 @@ export const orgZh = {
   groupMembers: '分组成员',
   groupEmptyMembers: '该分组暂无成员。',
   addMember: '加入成员',
+  addByDepartment: '按部门添加',
+  viaDepartment: '随部门加入',
+  departmentHint:
+    '部门来自成员的公司登录记录。关联后，当前和以后登录的同部门成员都会自动加入分组。',
+  searchDepartment: '搜索部门',
+  departmentsEmpty:
+    '暂无部门。首位成员扫码登录并成功获取部门信息后，部门会出现在这里。',
+  noDepartmentMatch: '没有匹配的部门。',
+  departmentSize: '{count} 名启用成员',
+  linkDepartments: '关联所选部门（{count}）',
+  departmentLinked: '已关联',
+  unlinkDepartment: '解除关联',
+  linkDepartmentConfirm:
+    '将「{names}」关联到「{group}」？这些部门当前和以后加入的成员都将获得分组角色。',
+  unlinkDepartmentConfirm:
+    '解除「{name}」与「{group}」的关联？仅通过该部门加入的成员会移出分组，手动或通过其他部门加入的成员会保留。',
+  departmentsSaved: '部门关联已更新，分组成员已同步。',
+  departmentLimit: '每次最多可关联 200 个部门。',
   confirmAddMember: '确认加入',
   pickMemberTitle: '选择要加入的成员',
   removeMember: '移出成员',
@@ -221,6 +239,24 @@ export const orgEn = {
   groupMembers: 'Group members',
   groupEmptyMembers: 'This group has no members yet.',
   addMember: 'Add member',
+  addByDepartment: 'Add by department',
+  viaDepartment: 'Via department',
+  departmentHint:
+    'Departments come from company sign-ins. Linking automatically adds current and future members of those departments.',
+  searchDepartment: 'Search departments',
+  departmentsEmpty:
+    'Departments will appear after the first successful company sign-in with department information.',
+  noDepartmentMatch: 'No matching departments.',
+  departmentSize: '{count} active members',
+  linkDepartments: 'Link selected departments ({count})',
+  departmentLinked: 'Linked',
+  unlinkDepartment: 'Unlink',
+  linkDepartmentConfirm:
+    'Link “{names}” to “{group}”? Current and future members of these departments will receive group roles.',
+  unlinkDepartmentConfirm:
+    'Unlink “{name}” from “{group}”? Only members added solely through this department will leave. Manual and other department memberships remain.',
+  departmentsSaved: 'Department links updated and members synchronized.',
+  departmentLimit: 'Link up to 200 departments at a time.',
   confirmAddMember: 'Confirm add',
   pickMemberTitle: 'Choose members to add',
   removeMember: 'Remove member',
