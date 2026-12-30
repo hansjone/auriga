@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMemberNames } from '../../admin/useMemberNames';
 /* global HTMLInputElement, Event */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElButton } from 'element-plus';
@@ -18,6 +19,7 @@ import {
 const props = defineProps<{
   items: OpsBackups['items'];
   audit: NonNullable<OpsBackups['audit']>;
+  canReadMembers?: boolean;
   canWrite: boolean;
   canDownload: boolean;
   disabled: boolean;
@@ -78,6 +80,9 @@ const {
   move: moveEvents,
   resize: resizeEvents,
 } = pageFor(() => props.audit);
+const memberName = useMemberNames(() =>
+  props.canReadMembers ? events.value.map((record) => record.actor) : [],
+);
 const auditText = (code?: string) => {
   const key = auditLabel(code);
   return key ? t(key) : code || '—';
@@ -332,7 +337,9 @@ async function verifyFile(event: Event) {
         </div>
         <div class="meta">
           <span>{{ t('opsActor') }}</span
-          ><code>{{ record.actor || '—' }}</code>
+          ><span :title="record.actor">{{
+            memberName(record.actor) || record.actor || '—'
+          }}</span>
         </div>
       </li>
     </ol>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuditNames } from '../admin/useMemberNames';
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElButton } from 'element-plus';
@@ -229,6 +230,11 @@ const canOpenAudit = computed(
       data.value.audit.error !== 'forbidden'),
 );
 
+const canReadMembers = ref(false);
+const { actorLabel } = useAuditNames(
+  () => data.value.audit.data ?? [],
+  () => canReadMembers.value,
+);
 async function reload() {
   if (loading.value) return;
   const current = ++version;
@@ -242,6 +248,7 @@ async function reload() {
     if (current !== version) return;
     const next = await loadOverview(controller.signal, permissions);
     if (current !== version) return;
+    canReadMembers.value = permissions.includes('org.members.read');
     data.value = next;
     notice.value = next.partialFailures > 0 ? t('partialFail') : '';
   } catch (error) {
@@ -719,7 +726,7 @@ onBeforeUnmount(() => {
             <tr v-for="row in data.audit.data" :key="row.id">
               <td>{{ formatTime(row.time) }}</td>
               <td>{{ row.action }}</td>
-              <td>{{ row.actor.id || row.actor.type || '—' }}</td>
+              <td :title="row.actor.id">{{ actorLabel(row.actor) }}</td>
               <td>{{ t(row.result) }}</td>
             </tr>
           </tbody>

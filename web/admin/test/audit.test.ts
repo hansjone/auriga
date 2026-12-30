@@ -143,3 +143,69 @@ it('applies linked filters again on navigation and rejects malformed links', asy
   expect(view.text()).not.toContain('alice');
   view.unmount();
 });
+const account = '01940001-0000-7000-8000-000000000001';
+const userRow = { ...row, actor: { type: 'user', id: account } };
+it('resolves visible user actors once, keeps device identities and original audit data', async () => {
+  vi.spyOn(adminApi, 'membership').mockResolvedValue({
+    permissions: ['audit.events.read', 'org.members.read'],
+  } as Awaited<ReturnType<typeof adminApi.membership>>);
+  const lookup = vi
+    .spyOn(adminApi, 'member')
+    .mockResolvedValue({ id: account, displayName: '张三' } as Awaited<
+      ReturnType<typeof adminApi.member>
+    >);
+  vi.spyOn(auditApi, 'list').mockResolvedValue({
+    items: [
+      { ...userRow, target: { type: 'account', id: account } },
+      { ...userRow, id: 'second', target: { type: 'member', id: account } },
+      {
+        ...row,
+        id: 'device',
+        actor: { type: 'device', id: account },
+        target: { type: 'device', id: account },
+      },
+      {
+        ...userRow,
+        id: 'named',
+        target: { type: 'member', id: account, name: '原始名称' },
+      },
+    ],
+  });
+  vi.spyOn(auditApi, 'detail').mockResolvedValue(userRow);
+  const w = mountView();
+  await flushPromises();
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(lookup).toHaveBeenCalledWith(account);
+  expect(w.findAll('tbody td:nth-child(2)').map((cell) => cell.text())).toEqual(
+    ['张三', '张三', account, '张三'],
+  );
+  expect(w.findAll('tbody td:nth-child(4)').map((cell) => cell.text())).toEqual(
+    ['张三', '张三', account, '原始名称'],
+  );
+  expect(w.get('tbody td:nth-child(2)').attributes('title')).toBe(account);
+  await w.get('[data-detail]').trigger('click');
+  await flushPromises();
+  expect(w.get('aside').text()).toContain('张三');
+  expect(w.get('aside').text()).toContain(account);
+  w.unmount();
+});
+it.each([true, false])(
+  'keeps audit rows when names are unavailable (read=%s)',
+  async (readable) => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: readable
+        ? ['audit.events.read', 'org.members.read']
+        : ['audit.events.read'],
+    } as Awaited<ReturnType<typeof adminApi.membership>>);
+    const lookup = vi
+      .spyOn(adminApi, 'member')
+      .mockRejectedValue(new Error('missing'));
+    vi.spyOn(auditApi, 'list').mockResolvedValue({ items: [userRow] });
+    const w = mountView();
+    await flushPromises();
+    expect(lookup).toHaveBeenCalledTimes(readable ? 1 : 0);
+    expect(w.get('tbody').text()).toContain(account);
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+    w.unmount();
+  },
+);

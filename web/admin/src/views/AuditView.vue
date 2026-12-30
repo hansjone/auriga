@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuditNames } from '../admin/useMemberNames';
 import AdminPageSummary from '../admin/ui/AdminPageSummary.vue';
 import { routeLocationKey } from 'vue-router';
 import { inject, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
@@ -21,6 +22,12 @@ const filters = reactive<AuditFilters>({
 });
 const rows = ref<AuditEvent[]>([]),
   selected = ref<AuditEvent>();
+const canReadMembers = ref(false);
+const { actorLabel, targetLabel } = useAuditNames(
+  () => rows.value,
+  () => canReadMembers.value,
+  true,
+);
 const loading = ref(false),
   error = ref(''),
   allowed = ref(false);
@@ -56,6 +63,7 @@ async function check() {
   const member = await adminApi.membership();
   if (!member.permissions.includes('audit.events.read'))
     throw new Error('forbidden');
+  return member.permissions.includes('org.members.read');
 }
 async function query(cursor?: string, back = false) {
   const id = ++version;
@@ -66,8 +74,9 @@ async function query(cursor?: string, back = false) {
   loading.value = true;
   allowed.value = false;
   try {
-    await check();
+    const readable = await check();
     if (!alive || id !== version) return;
+    canReadMembers.value = readable;
     allowed.value = true;
     const normalized = {
       ...filters,
@@ -109,8 +118,9 @@ async function detail(row: AuditEvent) {
   error.value = '';
   selected.value = undefined;
   try {
-    await check();
+    const readable = await check();
     if (!alive || id !== version) return;
+    canReadMembers.value = readable;
     const result = await auditApi.detail(row.id);
     if (alive && id === version) selected.value = result;
   } catch (e) {
@@ -132,8 +142,9 @@ async function download() {
   loading.value = true;
   error.value = '';
   try {
-    await check();
+    const readable = await check();
     if (!alive || id !== version) return;
+    canReadMembers.value = readable;
     const { csv } = await auditApi.export(applied);
     if (!alive || id !== version) return;
     const url = URL.createObjectURL(
@@ -217,7 +228,11 @@ onMounted(applyLink);
       /></label>
       <label
         >{{ t('actor')
-        }}<input v-model="filters.actor" name="actor" maxlength="200"
+        }}<input
+          v-model="filters.actor"
+          name="actor"
+          placeholder="ID"
+          maxlength="200"
       /></label>
       <label
         >{{ t('action')
@@ -268,9 +283,9 @@ onMounted(applyLink);
         <tbody>
           <tr v-for="row in rows" :key="row.id">
             <td>{{ new Date(row.time).toLocaleString() }}</td>
-            <td>{{ row.actor.id || row.actor.type }}</td>
+            <td :title="row.actor.id">{{ actorLabel(row.actor) }}</td>
             <td>{{ row.action }}</td>
-            <td>{{ row.target?.name || row.target?.id || '—' }}</td>
+            <td :title="row.target?.id">{{ targetLabel(row.target) }}</td>
             <td>{{ t(row.result) }}</td>
             <td>{{ row.actor.ip || '—' }}</td>
             <td class="trace">{{ row.traceId || '—' }}</td>
@@ -310,6 +325,7 @@ onMounted(applyLink);
           {{ t('close') }}
         </button>
       </header>
+      <p>{{ t('actor') }} · {{ actorLabel(selected.actor) }}</p>
       <p class="muted">{{ t('safe') }}</p>
       <dl>
         <template v-for="(value, key) in selected" :key="key"

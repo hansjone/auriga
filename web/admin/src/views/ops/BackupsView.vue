@@ -377,6 +377,7 @@ onMounted(startFollowing);
         </p>
       </section>
       <BackupHistory
+        :can-read-members="permissions.includes('org.members.read')"
         :items="value.items"
         :audit="value.audit || []"
         :can-download="canDownload"
