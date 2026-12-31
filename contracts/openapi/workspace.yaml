@@ -81,6 +81,49 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: 'common.yaml#/components/schemas/Problem' }
+  /admin/agents/{instanceId}/restart:
+    post:
+      tags: [cloud-agents]
+      operationId: restartCloudAgent
+      summary: 重启指定实例的云端 DSH 主进程并停止全部成员进程
+      security:
+        - adminSessionCookie: []
+      x-admin-only: true
+      x-permission: workspace.agents.write
+      description: 检查管理会话、Origin、CSRF、实时授权和访问版本。此操作断开该实例的所有连接，可能中断正在运行的任务。成员重新连接时按需启动个人进程。保留数据、镜像与访问授权。
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+        - $ref: '#/components/parameters/CloudCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloudAccessVersion' }
+      responses:
+        '200':
+          description: 已完成重启，主进程就绪
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [restarted]
+                properties:
+                  restarted: { type: boolean, const: true }
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: 'common.yaml#/components/responses/NotFound' }
+        '409': { $ref: 'common.yaml#/components/responses/Conflict' }
+        '412': { $ref: 'common.yaml#/components/responses/PreconditionFailed' }
+        '503':
+          description: 服务或客户端不可用，或未能确认重启结果。请先核实实例状态。
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
   /admin/agents/{instanceId}/name:
     post:
       tags: [cloud-agents]

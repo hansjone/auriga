@@ -9,11 +9,28 @@ const catalog = JSON.parse(read('../catalog/m3.json'));
 const permission = 'workspace.agents.write';
 const admin = [
   '/admin/agents',
-  ...['open', 'access', 'sharing', 'members', 'name'].map(
+  ...['open', 'access', 'sharing', 'members', 'name', 'restart'].map(
     (action) => '/admin/agents/{instanceId}/' + action,
   ),
 ];
 const portal = ['/me/agents', '/me/agents/{instanceId}/open'];
+
+test('admin restart accepts only the access version and requires a completed restart', () => {
+  const op = api.paths['/admin/agents/{instanceId}/restart'].post;
+  const input = op.requestBody.content['application/json'].schema;
+  assert.equal(op.requestBody.required, true);
+  assert.equal(input.$ref, '#/components/schemas/CloudAccessVersion');
+  const request = api.components.schemas.CloudAccessVersion;
+  assert.equal(request.additionalProperties, false);
+  assert.deepEqual(Object.keys(request.properties), ['accessVersion']);
+  assert.deepEqual(request.required, ['accessVersion']);
+  const result = op.responses['200'].content['application/json'].schema;
+  assert.equal(result.additionalProperties, false);
+  assert.deepEqual(result.required, ['restarted']);
+  assert.deepEqual(result.properties, { restarted: { type: 'boolean', const: true } });
+  for (const status of [400, 401, 403, 404, 409, 412, 503])
+    assert.ok(op.responses[status]);
+});
 
 test('workspace publishes only registered agents and current operations', () => {
   const ops = parse(read('../openapi/ops-runtime.yaml'));

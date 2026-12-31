@@ -39,6 +39,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/agents/{instanceId}/restart': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 重启指定实例的云端 DSH 主进程并停止全部成员进程
+     * @description 检查管理会话、Origin、CSRF、实时授权和访问版本。此操作断开该实例的所有连接，可能中断正在运行的任务。成员重新连接时按需启动个人进程。保留数据、镜像与访问授权。
+     */
+    post: operations['restartCloudAgent'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/agents/{instanceId}/name': {
     parameters: {
       query?: never;
@@ -582,6 +602,53 @@ export interface operations {
       404: components['responses']['NotFound'];
       412: components['responses']['PreconditionFailed'];
       /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  restartCloudAgent: {
+    parameters: {
+      query?: never;
+      header: {
+        'X-Auriga-CSRF': components['parameters']['CloudCsrf'];
+      };
+      path: {
+        instanceId: components['parameters']['InstanceId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CloudAccessVersion'];
+      };
+    };
+    responses: {
+      /** @description 已完成重启，主进程就绪 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @constant */
+            restarted: true;
+          };
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      409: components['responses']['Conflict'];
+      412: components['responses']['PreconditionFailed'];
+      /** @description 服务或客户端不可用，或未能确认重启结果。请先核实实例状态。 */
       503: {
         headers: {
           [name: string]: unknown;
