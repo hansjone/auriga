@@ -2416,6 +2416,13 @@ window.__ModuleLoader__.load({
 				// (9.26.1 adjudication P0-4).
 				settleHostProbe();
 				const hostKeys = Object.keys(parsed.value);
+				const builtin = parsed.value[BUILTIN_LAST_KEY];
+				if ((builtin === "light" || builtin === "dark") &&
+					!hostKeys.includes(STORAGE_KEY) && !writtenKeys.has(BUILTIN_LAST_KEY) &&
+					factorySnapshot.has(STORAGE_KEY) && factorySnapshot.get(STORAGE_KEY) === readSavedSkin()) {
+					// Use the regular adoption path to clear the seed and its provenance together.
+					parsed = { ...parsed, value: { ...parsed.value, [STORAGE_KEY]: null } };
+				}
 				let adopted = false;
 				for (const [key, value] of Object.entries(parsed.value)) {
 					// Factory-seeded keys are PROVISIONAL (blue-team B1): the durable
@@ -9784,7 +9791,7 @@ window.__ModuleLoader__.load({
 		 * skin's authored wash (0.26) ended up disagreeing — pick the skin from
 		 * the picker and the look changed, boot fresh and it did not.
 		 */
-		const FACTORY_SKIN_ID = "ember";
+		const FACTORY_SKIN_ID = "ivory";
 		const FACTORY_SKIN = SKINS.find((s) => s.id === FACTORY_SKIN_ID) || SKINS[0];
 		const FACTORY_SKIN_DEFAULTS = FACTORY_SKIN && FACTORY_SKIN.defaults ? FACTORY_SKIN.defaults : {};
 		const FACTORY_DEFAULTS = {
@@ -19817,10 +19824,10 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
           });
         }
         const appearanceKey = 'auriga.theme.enabled';
-        const themeState = { enabled: false, busy: false, failed: false };
+        const themeState = { enabled: true, busy: false, failed: false };
         try {
-          themeState.enabled =
-            window.localStorage.getItem(appearanceKey) === 'true';
+          const saved = window.localStorage.getItem(appearanceKey);
+          if (saved !== null) themeState.enabled = saved === 'true';
         } catch {
           /* This window can still change its theme without local storage. */
         }

@@ -10,15 +10,21 @@ const browser = readFileSync(
 );
 const prefix = 'dsh-dream-skin:';
 
-async function mount(t, saved = {}) {
+async function mount(t, saved = {}, local = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', {
     url: 'http://127.0.0.1/',
     runScripts: 'outside-only',
   });
   const { window } = dom;
   t.after(() => window.close());
+  for (const [key, value] of Object.entries(local))
+    window.localStorage.setItem(prefix + key, value);
   const rows = new Map();
-  const themes = [{ id: 'light', colorScheme: 'light', tokens: {} }];
+  const themes = ['light', 'dark'].map((id) => ({
+    id,
+    colorScheme: id,
+    tokens: {},
+  }));
   let active = themes[0];
   let plugin;
   window.__ModuleLoader__ = {
@@ -29,7 +35,7 @@ async function mount(t, saved = {}) {
     },
   };
   window.fetch = async () => ({
-    json: async () => ({ ok: true, value: saved }),
+    json: async () => ({ ok: true, value: await saved }),
   });
   window.eval(browser);
   plugin.install({
@@ -55,6 +61,7 @@ async function mount(t, saved = {}) {
   await setImmediate();
   const bind = (id) => rows.get(id).inject({ sync() {} });
   return {
+    active: () => active.id,
     skin: bind('auriga-appearance'),
     wallpaper: bind('dream-skin-wallpaper'),
     frame: bind('dream-skin-wallpaper-advanced'),
@@ -73,10 +80,44 @@ async function mount(t, saved = {}) {
   };
 }
 
+test('fresh installs start on iOS Flat and keep existing local or host choices', async (t) => {
+  const fresh = await mount(t);
+  assert.equal(fresh.active(), 'ivory');
+  assert.equal(fresh.read('skin'), 'ivory');
+  assert.equal(fresh.background(), fresh.glow('ivory'));
+  const local = await mount(t, {}, { skin: 'ember' });
+  assert.equal(local.active(), 'ember');
+  const host = await mount(t, { [prefix + 'skin']: 'rose' });
+  assert.equal(host.active(), 'rose');
+});
+
+test('native host choices supersede only a factory-seeded skin', async (t) => {
+  for (const id of ['light', 'dark']) {
+    const saved = { [prefix + 'builtin-last']: id };
+    const remote = await mount(t, saved);
+    assert.equal(remote.active(), id);
+    assert.equal(remote.read('skin'), null);
+    const local = await mount(t, saved, { skin: 'ivory' });
+    assert.equal(local.active(), 'ivory');
+    const explicit = await mount(t, { ...saved, [prefix + 'skin']: 'rose' });
+    assert.equal(explicit.active(), 'rose');
+  }
+});
+
+test('a theme selected while the host loads wins over its native preference', async (t) => {
+  const { promise, resolve } = Promise.withResolvers();
+  const app = await mount(t, promise);
+  app.skin.setSkin('rose');
+  resolve({ [prefix + 'builtin-last']: 'dark' });
+  await setImmediate();
+  assert.equal(app.read('skin'), 'rose');
+  assert.equal(app.active(), 'rose');
+});
+
 test('the packaged factory wallpaper tracks each skin without overwriting the image', async (t) => {
   const app = await mount(t);
   for (const id of ['ember', 'mist', 'ivory', 'rose', 'midnight']) {
-    if (id !== 'ember') app.skin.setSkin(id);
+    app.skin.setSkin(id);
     assert.equal(app.background(), app.glow(id));
     assert.equal(app.read('wallpaper'), app.factory);
   }

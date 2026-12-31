@@ -143,18 +143,32 @@ client = client.replace(
 // Auriga first-launch / 恢复出厂 default skin.
 client = client.replace(
   'const FACTORY_SKIN_ID = "nebula"',
-  'const FACTORY_SKIN_ID = "ember"',
+  'const FACTORY_SKIN_ID = "ivory"',
+);
+
+function patchAppearance(anchor, replacement) {
+  if (client.split(anchor).length !== 2) {
+    throw new Error(`Unexpected dream-skin appearance code: ${anchor}`);
+  }
+  client = client.replace(anchor, () => replacement);
+}
+// A native choice deletes the host's skin key. Only withdraw a proven
+// factory seed, never a local selection (even if it matches the default).
+patchAppearance(
+  'const hostKeys = Object.keys(parsed.value);',
+  `const hostKeys = Object.keys(parsed.value);
+				const builtin = parsed.value[BUILTIN_LAST_KEY];
+				if ((builtin === "light" || builtin === "dark") &&
+					!hostKeys.includes(STORAGE_KEY) && !writtenKeys.has(BUILTIN_LAST_KEY) &&
+					factorySnapshot.has(STORAGE_KEY) && factorySnapshot.get(STORAGE_KEY) === readSavedSkin()) {
+					// Use the regular adoption path to clear the seed and its provenance together.
+					parsed = { ...parsed, value: { ...parsed.value, [STORAGE_KEY]: null } };
+				}`,
 );
 
 // Keep the stored image intact. The factory SVG may arrive from the host
 // after the saved skin, including on upgrades and after a factory reset.
-function patchWallpaper(anchor, replacement) {
-  if (client.split(anchor).length !== 2) {
-    throw new Error(`Unexpected dream-skin wallpaper code: ${anchor}`);
-  }
-  client = client.replace(anchor, () => replacement);
-}
-patchWallpaper(
+patchAppearance(
   'function applyWallpaper2(ctx, snapshot = null) {',
   `function aurigaFactoryGlow(ctx, snapshot = null) {
 			if (readWallpaperKind() !== "image" || readWallpaper() !== FACTORY_DEFAULTS[WALLPAPER_KEY]) return null;
@@ -166,7 +180,7 @@ patchWallpaper(
 
 		function applyWallpaper2(ctx, snapshot = null) {`,
 );
-patchWallpaper(
+patchAppearance(
   'const bg = wallpaperBackgroundCss();',
   `const factoryGlow = aurigaFactoryGlow(ctx, snapshot);
 				const bg = factoryGlow ?? wallpaperBackgroundCss();`,
@@ -174,17 +188,17 @@ patchWallpaper(
 // Give the CSS layers the original 1920 × 1080 image ratio. Otherwise
 // contain and cover would both stretch a gradient to the whole viewport.
 // The fixed-image position/zoom controls keep using the upstream code.
-patchWallpaper(
+patchAppearance(
   'const tile = fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;',
   'const tile = factoryGlow === null && fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;',
 );
-patchWallpaper(
+patchAppearance(
   'wallpaperEl.style.backgroundSize = tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";',
   `wallpaperEl.style.backgroundSize = factoryGlow !== null
 					? (fit === "cover" ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "min(100vw, 177.777778vh) min(100vh, 56.25vw)")
 					: tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";`,
 );
-patchWallpaper(
+patchAppearance(
   'wallpaperBleedEl.style.backgroundImage = bg;',
   `wallpaperBleedEl.style.backgroundImage = bg;
 					wallpaperBleedEl.style.backgroundSize = factoryGlow !== null ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "cover";`,
@@ -321,6 +335,7 @@ writeFileSync(
 - 融合方式：将发布包中的 host（\`lib/index.js\`）与 browser bundle（\`lib/client.js\`）纳入 Auriga 内部模块；去除独立插件 id / cordis 行 / settings 一级入口；持久化改挂 \`/auriga/appearance/api\`；UI 挂到 Auriga 竖向卡槽「外观」。
 - 生成时一并重施 Auriga 补丁：host \`requestRejection\` 认证、client \`appearanceHostRequest\`、folder URL 前缀、\`sessionAlive\`/\`myOnHostReady\` 生命周期，以及经典 \`browser-entry.js\` 入口。
 - 本地偏好键仍使用 \`dsh-dream-skin:*\` 前缀，以便已安装过上游插件的用户配置可延续。
+- 首次使用默认开启 Auriga 主题，出厂皮肤为「iOS 扁平」。保留已保存的开关和外观偏好。
 - 出厂图片按当前皮肤显示配套渐变，原生和导入的浅色主题使用「干净明亮」渐变。只在绘制时替换出厂图片，保留用户壁纸、历史和存储值。
 - 生成：\`node clients/dsh-plugin/scripts/vendor-appearance.mjs\`
 `,
