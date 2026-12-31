@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { JSDOM } from 'jsdom';
+
+const browser = readFileSync(
+  new URL('../../browser-entry.js', import.meta.url),
+  'utf8',
+);
+const prefix = 'dsh-dream-skin:';
+
+async function mount(t, saved = {}) {
+  const dom = new JSDOM('<!doctype html><body></body>', {
+    url: 'http://127.0.0.1/',
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  t.after(() => window.close());
+  const rows = new Map();
+  const themes = [{ id: 'light', colorScheme: 'light', tokens: {} }];
+  let active = themes[0];
+  let plugin;
+  window.__ModuleLoader__ = {
+    load({ id, factory }) {
+      if (id === 'auriga-dsh/appearance') {
+        plugin = factory(() => ({ defineStore: (store) => store }));
+      }
+    },
+  };
+  window.fetch = async () => ({
+    json: async () => ({ ok: true, value: saved }),
+  });
+  window.eval(browser);
+  plugin.install({
+    theme: {
+      register(theme) {
+        themes.push(theme);
+        return () => {};
+      },
+      getTheme: () => ({ themes, active, preference: active.id }),
+      setTheme(id) {
+        active = themes.find((s) => s.id === id) ?? themes[0];
+      },
+      overrideTokens: () => () => {},
+    },
+    effect: (fn) => fn(),
+    on: () => () => {},
+    slots: {
+      inject: (_, fn) => fn(),
+      register: (options) => rows.set(options.id, options),
+    },
+    locale: { register: () => () => {} },
+  });
+  await setImmediate();
+  const bind = (id) => rows.get(id).inject({ sync() {} });
+  return {
+    skin: bind('auriga-appearance'),
+    wallpaper: bind('dream-skin-wallpaper'),
+    text: bind('dream-skin-text-color'),
+    read: (key) => window.localStorage.getItem(prefix + key),
+    background: () =>
+      window.document.body.firstElementChild?.style.backgroundImage,
+    glow: (id) => {
+      const style = window.document.createElement('div').style;
+      style.backgroundImage = themes.find((s) => s.id === id).glow;
+      assert.match(style.backgroundImage, /radial-gradient/);
+      return style.backgroundImage;
+    },
+    factory: plugin.FACTORY_DEFAULTS[prefix + 'wallpaper'],
+  };
+}
+
+test('the packaged factory wallpaper tracks each skin without overwriting the image', async (t) => {
+  const app = await mount(t);
+  for (const id of ['ember', 'mist', 'ivory', 'rose', 'midnight']) {
+    if (id !== 'ember') app.skin.setSkin(id);
+    assert.equal(app.background(), app.glow(id));
+    assert.equal(app.read('wallpaper'), app.factory);
+  }
+  app.skin.setSkin('system');
+  assert.equal(app.background(), app.glow('mist'));
+  app.wallpaper.clearWallpaper();
+  assert.equal(app.read('wallpaper'), null);
+  assert.ok(!app.background());
+});
+
+test('body text colour can be applied and cleared', async (t) => {
+  const app = await mount(t);
+  app.text.applyTextColor('#123456');
+  assert.equal(app.read('text-color'), '#123456');
+  app.text.clearTextColor();
+  assert.equal(app.read('text-color'), null);
+});
+
+test('a saved light skin and factory image are corrected on host restore', async (t) => {
+  const { factory } = await mount(t);
+  const restored = await mount(t, {
+    [prefix + 'skin']: 'ivory',
+    [prefix + 'wallpaper-kind']: 'image',
+    [prefix + 'wallpaper']: factory,
+    [prefix + 'wallpaper-follows-skin']: '0',
+  });
+  assert.equal(restored.background(), restored.glow('ivory'));
+  assert.equal(restored.read('wallpaper'), factory);
+});
+
+test('switching skins preserves a custom image, URL or gradient', async (t) => {
+  const app = await mount(t);
+  const image = 'data:image/png;base64,iVBORw0KGgo=';
+  app.wallpaper.setWallpaper(image);
+  app.skin.setSkin('mist');
+  assert.ok(app.background().includes(image));
+  app.wallpaper.setWallpaperUrl('https://example.org/photo.png');
+  app.skin.setSkin('rose');
+  assert.match(app.background(), /photo\.png/);
+  app.wallpaper.setWallpaperGradient('linear-gradient(45deg, #fff, #ddd)');
+  app.skin.setSkin('ivory');
+  assert.match(app.background(), /^linear-gradient\(45deg/);
+});

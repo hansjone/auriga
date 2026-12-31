@@ -10,10 +10,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const appearance = join(root, 'src/appearance');
 const require = createRequire(import.meta.url);
 
-test('appearance module vendors dream-skin 11.29.0 under Auriga', () => {
+test('appearance module vendors dream-skin 12.30.1 under Auriga', () => {
   const upstream = readFileSync(join(appearance, 'UPSTREAM.md'), 'utf8');
   assert.match(upstream, /dsh-dream-skin/);
-  assert.match(upstream, /11\.29\.0/);
+  assert.match(upstream, /12\.30\.1/);
   assert.match(upstream, /MIT/);
   assert.equal(existsSync(join(appearance, 'LICENSE')), true);
   assert.equal(existsSync(join(appearance, 'client-bundle.js')), true);
