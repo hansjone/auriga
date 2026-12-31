@@ -53,15 +53,13 @@ export function pageWindow(
 ): Array<number | '…'> {
   if (totalPages <= 7)
     return Array.from({ length: totalPages }, (_, i) => i + 1);
-  const pages = new Set<number>([1, totalPages, page]);
-  for (let i = page - 1; i <= page + 1; i++)
-    if (i > 1 && i < totalPages) pages.add(i);
-  const sorted = [...pages].sort((a, b) => a - b);
-  const result: Array<number | '…'> = [];
-  for (let i = 0; i < sorted.length; i++) {
-    if (i > 0 && sorted[i] - sorted[i - 1] > 1) result.push('…');
-    result.push(sorted[i]);
-  }
+  const result: Array<number | '…'> = [1];
+  const first = Math.max(2, page - 1);
+  const last = Math.min(page + 1, totalPages - 1);
+  if (first > 2) result.push('…');
+  for (let i = first; i <= last; i++) result.push(i);
+  if (last < totalPages - 1) result.push('…');
+  result.push(totalPages);
   return result;
 }
 
@@ -72,18 +70,24 @@ export function lucideIcon(
   size = 16,
   options?: { filled?: boolean },
 ) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
+  const svg = outlineIcon(lucideNodes[name], '2');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
-  svg.setAttribute('fill', options?.filled ? 'currentColor' : 'none');
+  if (options?.filled) svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('aria-hidden', 'true');
+  return svg;
+}
+
+function outlineIcon(d: string, width: string) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-width', width);
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(svg.namespaceURI, 'path');
-  path.setAttribute('d', lucideNodes[name]);
+  path.setAttribute('d', d);
   svg.append(path);
   return svg;
 }
@@ -107,7 +111,7 @@ const DOMAIN_ICONS: ReadonlyArray<[RegExp, string]> = [
   ],
   [
     /\b(sql|db|database|mysql|postgres|redis|data|sheet|excel|csv|table|bi)\b|数据|数据库|表格|报表/i,
-    'M12 3c-4.97 0-9 1.34-9 3v12c0 1.66 4.03 3 9 3s9-1.34 9-3V6c0-1.66-4.03-3-9-3Zm0 6c-4.97 0-9-1.34-9-3m18 6c0 1.66-4.03 3-9 3s-9-1.34-9-3',
+    'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
   ],
   [
     /\b(doc|docs|pdf|word|ppt|slide|markdown|wiki|note|write|writing|copy|report)\b|文档|写作|报告|笔记|知识|总结/i,
@@ -119,11 +123,11 @@ const DOMAIN_ICONS: ReadonlyArray<[RegExp, string]> = [
   ],
   [
     /\b(ai|llm|agent|model|prompt|rag|spark|smart|copilot|assistant|mcp)\b|智能|助手|模型|分析/i,
-    'M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z',
+    'M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z',
   ],
   [
     /\b(search|find|query|browse|web|crawl|fetch|http|url)\b|搜索|检索|网页|浏览/i,
-    'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-4.35-4.35',
+    lucideNodes.search,
   ],
   [
     /\b(mail|email|chat|im|slack|feishu|lark|dingtalk|wecom|teams|message|notify|inbox)\b|邮件|消息|沟通|飞书|钉钉|企微|通知/i,
@@ -219,23 +223,15 @@ function renderFallbackGraphic(
       return;
     }
   }
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.7');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  const path = document.createElementNS(svg.namespaceURI, 'path');
-  path.setAttribute(
-    'd',
-    domainPath ??
-      (kind === 'skill'
-        ? 'M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4V4Zm9 3a3 3 0 0 1 3-3h4v15h-3a4 4 0 0 0-4 2M7 8h3M7 11h3'
-        : 'M9 4H4v5a3 3 0 1 1 0 6v5h5a3 3 0 1 1 6 0h5v-5a3 3 0 1 1 0-6V4h-5a3 3 0 1 0-6 0Z'),
+  container.append(
+    outlineIcon(
+      domainPath ??
+        (kind === 'skill'
+          ? 'M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4V4Zm9 3a3 3 0 0 1 3-3h4v15h-3a4 4 0 0 0-4 2M7 8h3M7 11h3'
+          : 'M9 4H4v5a3 3 0 1 1 0 6v5h5a3 3 0 1 1 6 0h5v-5a3 3 0 1 1 0-6V4h-5a3 3 0 1 0-6 0Z'),
+      '1.7',
+    ),
   );
-  svg.append(path);
-  container.append(svg);
 }
 
 export function resourceIcon(
