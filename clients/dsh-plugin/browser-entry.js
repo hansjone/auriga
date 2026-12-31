@@ -12962,6 +12962,24 @@ window.__ModuleLoader__.load({
       portalCatalogAccess: '使用门户身份',
       cloudBackAdmin: '返回管理台',
       cloudBackPortal: '返回门户',
+      cloudRestart: '重启我的 DSH',
+      cloudRestartNow: '立即重启',
+      cloudRestartLater: '稍后重启',
+      cloudRestartPending: '插件更改需要重启 DSH 才能生效。',
+      cloudRestartCheck: '正在检查重启权限…',
+      cloudRestartMember:
+        '只会重启你在这台共享 Agent 上的 DSH，其他成员不受影响。你的连接会断开，正在运行的任务会中断。请先保存工作。确认重启吗？',
+      cloudRestartPersonal:
+        '将重启你的独享 DSH。当前连接会断开，正在运行的任务会中断。请先保存工作。确认重启吗？',
+      cloudRestartBusy: '正在重启 DSH，请稍候…',
+      cloudRestartReconnect: '正在重新连接 DSH，连接成功后页面会自动刷新…',
+      cloudRestartUnavailable:
+        '暂时无法重启。请从门户重新进入，若仍不可用，请联系管理员检查云端版本和权限。',
+      cloudRestartUnknown:
+        '未能确认重启结果。请从门户重新进入并检查插件状态，再决定是否重试。',
+      cloudRestartReconnectFailed:
+        '重启请求已完成，自动重连失败。请稍后刷新页面或从门户重新进入。',
+      cloudRestartClose: '关闭提示',
       launcherMenu: '账号与设置菜单',
       loginTime: '登录时间',
       revalidation: '定期复验',
@@ -13384,6 +13402,25 @@ window.__ModuleLoader__.load({
       portalCatalogAccess: 'Using portal identity',
       cloudBackAdmin: 'Back to admin',
       cloudBackPortal: 'Back to portal',
+      cloudRestart: 'Restart my DSH',
+      cloudRestartNow: 'Restart now',
+      cloudRestartLater: 'Restart later',
+      cloudRestartPending: 'Restart DSH to apply plugin changes.',
+      cloudRestartCheck: 'Checking restart permissions…',
+      cloudRestartMember:
+        'Only your DSH on this shared agent will restart. Other members are unaffected. Your connections will close and running tasks will stop. Save your work first. Restart now?',
+      cloudRestartPersonal:
+        'Your dedicated DSH will restart. Connections will close and running tasks will stop. Save your work first. Restart now?',
+      cloudRestartBusy: 'Restarting DSH…',
+      cloudRestartReconnect:
+        'Reconnecting to DSH. The page will refresh automatically…',
+      cloudRestartUnavailable:
+        'Restart unavailable. Reopen from the portal. If this continues, ask an administrator to check the cloud version and access.',
+      cloudRestartUnknown:
+        'Restart outcome unknown. Reopen from the portal and check your plugins before retrying.',
+      cloudRestartReconnectFailed:
+        'Restart completed but reconnection failed. Refresh later or reopen from the portal.',
+      cloudRestartClose: 'Dismiss',
       launcherMenu: 'Account and settings menu',
       loginTime: 'Signed in',
       revalidation: 'Revalidation',
@@ -14740,6 +14777,14 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
           }
           throw failure();
         };
+        const pluginResult = (value) => {
+          const restartRequired = value?.application === 'restart-required';
+          if (restartRequired && cloudMount()) {
+            nativeRestartPending = true;
+            emit();
+          }
+          return { restartRequired };
+        };
         const createNativePluginManager = () => {
           const managementErrorZh = {
             'management-required': '插件管理所需，无法停用或卸载。',
@@ -14905,9 +14950,7 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
                 throw new Error('plugin_manager_unavailable');
               // Host PluginManager uses positional args, not an options object.
               const value = unwrap(await api.setBundleEnabled(name, enabled));
-              return {
-                restartRequired: value?.application === 'restart-required',
-              };
+              return pluginResult(value);
             },
             async setPluginEnabled(entryId, enabled) {
               const api = getPluginManager();
@@ -14916,18 +14959,14 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
               const value = unwrap(
                 await api.setPluginEnabled(entryId, enabled),
               );
-              return {
-                restartRequired: value?.application === 'restart-required',
-              };
+              return pluginResult(value);
             },
             async removeBundle(name) {
               const api = getPluginManager();
               if (!api || typeof api.removeBundle !== 'function')
                 throw new Error('plugin_manager_unavailable');
               const value = unwrap(await api.removeBundle(name));
-              return {
-                restartRequired: value?.application === 'restart-required',
-              };
+              return pluginResult(value);
             },
           };
         };
@@ -16325,6 +16364,157 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
             emit();
           }, 4000);
         };
+        // Shared by Overview and both resource tabs. A deferred change stays
+        // deferred across catalog refreshes and tab switches for this page.
+        let restartStatus,
+          nativeRestartPending = false;
+        let pendingPlugins = [];
+        const deferredPlugins = new Set();
+        const onCloudPluginsPending = (keys) => {
+          if (disposed || keys.join(',') === pendingPlugins.join(',')) return;
+          pendingPlugins = keys;
+          for (const key of deferredPlugins)
+            if (!keys.includes(key)) deferredPlugins.delete(key);
+          emit();
+        };
+        const cloudRestartBusy = () =>
+          [
+            'cloudRestartCheck',
+            'cloudRestartBusy',
+            'cloudRestartReconnect',
+          ].includes(restartStatus);
+        const setRestartStatus = (status) => {
+          restartStatus = status;
+          emit();
+        };
+        const restartRequest = async (path, timeout, body) => {
+          const controller = new AbortController();
+          controllers.add(controller);
+          const timer = later(() => controller.abort(), timeout);
+          try {
+            const response = await fetch(localURL(path), {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              redirect: 'error',
+              signal: controller.signal,
+              ...(body
+                ? {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                  }
+                : { method: 'GET' }),
+            });
+            if (response.status !== 200) throw new Error();
+            return await response.json();
+          } finally {
+            clearTimer(timer);
+            controllers.delete(controller);
+          }
+        };
+        const restartCloud = async () => {
+          if (disposed || !cloudMount() || cloudRestartBusy()) return;
+          setRestartStatus('cloudRestartCheck');
+          const path = '_auriga/restart';
+          try {
+            const { token, scope } = await restartRequest(path, 6000);
+            if (disposed) return;
+            if (
+              !['member', 'personal'].includes(scope) ||
+              typeof token !== 'string' ||
+              !/^[0-9a-f]{64}$/.test(token)
+            )
+              throw new Error();
+            if (
+              !window.confirm(
+                t(
+                  scope === 'member'
+                    ? 'cloudRestartMember'
+                    : 'cloudRestartPersonal',
+                ),
+              )
+            ) {
+              setRestartStatus();
+              return;
+            }
+            // The ticket is single-use. Never repeat a write after a lost reply.
+            setRestartStatus('cloudRestartBusy');
+            const result = await restartRequest(path, 45000, { token, scope });
+            if (disposed) return;
+            if (result?.restarted !== true) throw new Error();
+            setRestartStatus('cloudRestartReconnect');
+            // The supervisor may be ready before a shared member process is
+            // running. Read through the real proxy to acquire a fresh worker.
+            for (let attempt = 0; attempt < 3; attempt++) {
+              if (disposed) return;
+              try {
+                const boot = await restartRequest('auriga/bootstrap', 15000);
+                if (disposed) return;
+                if (
+                  boot?.protocol === 1 &&
+                  ['portal', 'admin'].includes(boot.cloudEntry)
+                ) {
+                  window.location.reload();
+                  return;
+                }
+              } catch {
+                // Only this read is retried.
+              }
+              if (attempt < 2 && !disposed)
+                await new Promise((resolve) => later(resolve, 1000));
+            }
+            setRestartStatus('cloudRestartReconnectFailed');
+          } catch {
+            if (!disposed)
+              setRestartStatus(
+                restartStatus === 'cloudRestartCheck'
+                  ? 'cloudRestartUnavailable'
+                  : 'cloudRestartUnknown',
+              );
+          }
+        };
+        const restartBanner = () => {
+          const pending =
+            nativeRestartPending ||
+            pendingPlugins.some((key) => !deferredPlugins.has(key));
+          if (!restartStatus && !pending) return null;
+          const busy = cloudRestartBusy();
+          return h(
+            'div',
+            {
+              key: 'cloud-restart',
+              className: 'auriga-banner',
+              role: restartStatus && !busy ? 'alert' : 'status',
+              'data-level': !restartStatus
+                ? 'warning'
+                : busy
+                  ? 'info'
+                  : 'error',
+            },
+            t(restartStatus || 'cloudRestartPending'),
+            !restartStatus &&
+              h(
+                'button',
+                { type: 'button', onClick: restartCloud },
+                t('cloudRestartNow'),
+              ),
+            !busy &&
+              h(
+                'button',
+                {
+                  type: 'button',
+                  onClick: () => {
+                    if (!restartStatus) {
+                      nativeRestartPending = false;
+                      pendingPlugins.forEach((key) => deferredPlugins.add(key));
+                    }
+                    setRestartStatus();
+                  },
+                },
+                t(restartStatus ? 'cloudRestartClose' : 'cloudRestartLater'),
+              ),
+          );
+        };
         const desktopListeners = new Set();
         let desktopSnapshot = null;
         let desktopPolling, rescheduleDesktop, restartTimer;
@@ -16605,6 +16795,9 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
           apiBase: '',
           fetch: boot.fetch,
           listInstalled,
+          ...(boot.cloudEntry && catalogSession?.portal
+            ? { onCloudPluginsPending }
+            : {}),
           nativePluginManager:
             typeof getPluginManager()?.listBundles === 'function'
               ? nativePluginManager
@@ -19818,7 +20011,23 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
             version,
             items: statusItems.filter((item) => showTeam || item.id !== 'team'),
             showTeam,
-            sharing: maintenance && h(CloudSharing, sharing),
+            sharing: maintenance
+              ? h(CloudSharing, sharing)
+              : cloudEntry === 'portal' &&
+                cloudMount() &&
+                h(
+                  'div',
+                  { className: 'auriga-home-sharing' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      disabled: cloudRestartBusy(),
+                      onClick: restartCloud,
+                    },
+                    t('cloudRestart'),
+                  ),
+                ),
             locale,
             active,
           });
@@ -20139,6 +20348,13 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
             local,
           );
           const [uac] = useLocalStatus('auriga/uac/status', 15000, local);
+          // An exclusive portal user shares the resident maintenance host.
+          // Its bootstrap says admin; only Edge knows the browser audience.
+          const [profile] = useLocalStatus(
+            cloudProfilePath,
+            15000,
+            hosted && !!boot?.cloudEntry,
+          );
           const showInbox = !hosted && !boot?.cloudMessagingPaused;
           const nativeDesktop = !!phase.boot || !!desktop;
           const nativeMine = nativeDesktop && tab === 'mine';
@@ -20520,6 +20736,10 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
             );
           const resourceTab = tab === 'market' || tab === 'mine';
           const banners = [
+            hosted &&
+              boot?.cloudEntry &&
+              (profile?.entry ?? boot.cloudEntry) === 'portal' &&
+              restartBanner(),
             host.toast &&
               h(
                 'div',

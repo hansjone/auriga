@@ -467,6 +467,24 @@ export class SkillPanel {
     if (page || !snapshot || desktop.stale)
       this.#categoryOptions = page?.categoryOptions;
     this.#installationSnapshot(snapshot?.installations ?? { items: [] });
+    if (this.#portal && snapshot && !desktop.stale) {
+      this.context.onCloudPluginsPending?.(
+        snapshot.installations.items
+          .filter(
+            (row) =>
+              row.resource.identity.kind === 'plugin' &&
+              row.state === 'pending_restart',
+          )
+          .map((row) =>
+            [
+              row.resource.identity.packageId,
+              row.resource.identity.versionId,
+              row.installationRevision,
+            ].join('/'),
+          )
+          .sort(),
+      );
+    }
     if (this.mine) {
       if (this.#portal && desktop.mutating) this.#mineVersionRead?.abort();
       this.#syncMinePackages();
@@ -1027,10 +1045,15 @@ export class SkillPanel {
         : isQueued
           ? this.#text('排队等待安装', 'Queued for installation')
           : row?.state === 'pending_restart'
-            ? this.#text(
-                '当前更改需重启 DSH 后生效。请保存工作，退出并重新打开 Auriga 客户端；仅重载插件不会生效。',
-                'Save your work and restart DSH. Quit and reopen Auriga because reloading the plugin is not sufficient.',
-              )
+            ? this.#portal
+              ? this.#text(
+                  '重启云端 DSH 后生效。',
+                  'Restart cloud DSH to apply.',
+                )
+              : this.#text(
+                  '当前更改需重启 DSH 后生效。请保存工作，退出并重新打开 Auriga 客户端；仅重载插件不会生效。',
+                  'Save your work and restart DSH. Quit and reopen Auriga because reloading the plugin is not sufficient.',
+                )
             : this.#text(
                 '正在确认安装结果，请稍候。',
                 'Confirming installation result, please wait.',
