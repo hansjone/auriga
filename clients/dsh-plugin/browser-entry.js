@@ -9515,17 +9515,19 @@ window.__ModuleLoader__.load({
 				// raster-only concern (issue #61). Framing is raster-only for the same
 				// reason: a gradient fills its box by definition, so its only meaningful
 				// framing is the default.
-				const kindIsGradient = factoryGlow !== null || readWallpaperKind() === "gradient";
+				const kindIsGradient = readWallpaperKind() === "gradient";
 				const fit = kindIsGradient ? "cover" : readWallpaperFit();
 				// A portrait image under contain/blur would leave wide side bands, so it
 				// repeats side by side at full height instead (centred copy in the middle).
 				// The tiles fill the viewport, which makes the bleed layer pointless.
-				const tile = fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;
+				const tile = factoryGlow === null && fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;
 				const frameX = kindIsGradient ? DEFAULT_WALLPAPER_POS : readWallpaperPosX();
 				const frameY = kindIsGradient ? DEFAULT_WALLPAPER_POS : readWallpaperPosY();
 				const zoom = kindIsGradient ? DEFAULT_WALLPAPER_ZOOM : readWallpaperZoom();
 				wallpaperEl.style.backgroundImage = bg;
-				wallpaperEl.style.backgroundSize = tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";
+				wallpaperEl.style.backgroundSize = factoryGlow !== null
+					? (fit === "cover" ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "min(100vw, 177.777778vh) min(100vh, 56.25vw)")
+					: tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";
 				wallpaperEl.style.backgroundRepeat = tile ? "repeat-x" : "no-repeat";
 				wallpaperEl.style.backgroundPosition = `${axisPosition(frameX, "vw")} ${axisPosition(frameY, "vh")}`;
 				// `filter: blur()` is applied BEFORE `transform`, so BOTH the feather radius and
@@ -9551,6 +9553,7 @@ window.__ModuleLoader__.load({
 						document.body.insertBefore(wallpaperBleedEl, wallpaperEl);
 					}
 					wallpaperBleedEl.style.backgroundImage = bg;
+					wallpaperBleedEl.style.backgroundSize = factoryGlow !== null ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "cover";
 					wallpaperBleedEl.style.filter = `blur(${blur + WALLPAPER_FIT_BLEED_BLUR}px)`;
 					// The halo frames the SAME crop as the image, but its overscale is clamped at
 					// the creation value: `1.2 * zoom` alone drops under a viewport-sized box below
@@ -9583,7 +9586,7 @@ window.__ModuleLoader__.load({
 				applyWallpaper2(ctx);
 				return;
 			}
-			const kindIsGradient = aurigaFactoryGlow(ctx) !== null || readWallpaperKind() === "gradient";
+			const kindIsGradient = readWallpaperKind() === "gradient";
 			const frameX = kindIsGradient ? DEFAULT_WALLPAPER_POS : readWallpaperPosX();
 			const frameY = kindIsGradient ? DEFAULT_WALLPAPER_POS : readWallpaperPosY();
 			const zoom = kindIsGradient ? DEFAULT_WALLPAPER_ZOOM : readWallpaperZoom();

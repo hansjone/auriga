@@ -171,15 +171,23 @@ patchWallpaper(
   `const factoryGlow = aurigaFactoryGlow(ctx, snapshot);
 				const bg = factoryGlow ?? wallpaperBackgroundCss();`,
 );
-const gradientCheck =
-  'const kindIsGradient = readWallpaperKind() === "gradient";';
+// Give the CSS layers the original 1920 × 1080 image ratio. Otherwise
+// contain and cover would both stretch a gradient to the whole viewport.
+// The fixed-image position/zoom controls keep using the upstream code.
 patchWallpaper(
-  gradientCheck + '\n\t\t\t\tconst fit =',
-  'const kindIsGradient = factoryGlow !== null || readWallpaperKind() === "gradient";\n\t\t\t\tconst fit =',
+  'const tile = fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;',
+  'const tile = factoryGlow === null && fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;',
 );
 patchWallpaper(
-  gradientCheck,
-  'const kindIsGradient = aurigaFactoryGlow(ctx) !== null || readWallpaperKind() === "gradient";',
+  'wallpaperEl.style.backgroundSize = tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";',
+  `wallpaperEl.style.backgroundSize = factoryGlow !== null
+					? (fit === "cover" ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "min(100vw, 177.777778vh) min(100vh, 56.25vw)")
+					: tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";`,
+);
+patchWallpaper(
+  'wallpaperBleedEl.style.backgroundImage = bg;',
+  `wallpaperBleedEl.style.backgroundImage = bg;
+					wallpaperBleedEl.style.backgroundSize = factoryGlow !== null ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "cover";`,
 );
 
 // AUTH-K: no bare fetch() in plugin sources — local host helper only.

@@ -57,6 +57,8 @@ async function mount(t, saved = {}) {
   return {
     skin: bind('auriga-appearance'),
     wallpaper: bind('dream-skin-wallpaper'),
+    frame: bind('dream-skin-wallpaper-advanced'),
+    layer: () => window.document.body.lastElementChild.style,
     text: bind('dream-skin-text-color'),
     read: (key) => window.localStorage.getItem(prefix + key),
     background: () =>
@@ -117,4 +119,31 @@ test('switching skins preserves a custom image, URL or gradient', async (t) => {
   app.wallpaper.setWallpaperGradient('linear-gradient(45deg, #fff, #ddd)');
   app.skin.setSkin('ivory');
   assert.match(app.background(), /^linear-gradient\(45deg/);
+});
+
+test('factory wallpaper retains fitting and framing on drag, repaint and restore', async (t) => {
+  const app = await mount(t);
+  app.skin.setSkin('ivory');
+  assert.match(app.layer().backgroundSize, /^max\(/);
+  app.frame.setFit('contain');
+  assert.match(app.layer().backgroundSize, /^min\(/);
+  const centered = app.layer().backgroundPosition;
+  app.frame.setFrameX(15);
+  app.frame.setFrameZoom(180);
+  const shifted = app.layer().backgroundPosition;
+  assert.notEqual(shifted, centered);
+  assert.equal(app.layer().transform, 'scale(1.8)');
+  app.skin.setSkin('rose');
+  assert.equal(app.layer().backgroundPosition, shifted);
+  assert.equal(app.layer().transform, 'scale(1.8)');
+  const restored = await mount(t, {
+    [prefix + 'skin']: 'rose',
+    [prefix + 'wallpaper-kind']: 'image',
+    [prefix + 'wallpaper']: app.factory,
+    [prefix + 'wallpaper-fit']: 'contain',
+    [prefix + 'wallpaper-zoom']: '180',
+  });
+  assert.match(restored.layer().backgroundSize, /^min\(/);
+  assert.equal(restored.layer().transform, 'scale(1.8)');
+  assert.equal(restored.background(), app.glow('rose'));
 });
