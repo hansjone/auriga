@@ -111,7 +111,10 @@ function backend(permissions = [permission, 'org.members.read']) {
           },
         ],
       });
-    if (/\/(access|sharing|members|name)$/.test(p) && init?.method === 'POST')
+    if (
+      /\/(access|sharing|members|name|restart)$/.test(p) &&
+      init?.method === 'POST'
+    )
       return save(JSON.parse(String(init?.body)));
     if (p === base + '/' + item.instanceId + '/open')
       return json({
@@ -193,6 +196,120 @@ async function confirm() {
   await flushPromises();
 }
 describe('cloud agent administration', () => {
+  it('discards an unconfirmed restart when the selected instance is no longer visible', async () => {
+    const { wrapper, local, save } = await render();
+    await wrapper.get('[data-restart-agent]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-confirm-restart]').exists()).toBe(true);
+    await local.push({ path, query: { recoverAgent: other.instanceId } });
+    await flushPromises();
+    expect(wrapper.find('[data-confirm-restart]').exists()).toBe(false);
+    await local.replace({ path });
+    await flushPromises();
+    expect(wrapper.find('[data-confirm-restart]').exists()).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+  it('confirms the full instance impact before a single CSRF-protected restart, then refreshes the list', async () => {
+    const { wrapper, calls, rows, save } = await render(undefined, [
+      permission,
+    ]);
+    rows.mockReturnValueOnce(
+      json({
+        items: [
+          { ...item, memberId: undefined, mode: 'shared', allUsers: true },
+          other,
+        ],
+      }),
+    );
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    const [restart, unavailable] = wrapper.findAll('[data-restart-agent]');
+    expect(unavailable!.attributes('disabled')).toBeDefined();
+    await restart!.trigger('click');
+    await flushPromises();
+    const dialog = wrapper.get('.admin-dialog').text();
+    for (const text of [
+      item.name,
+      item.instanceId,
+      '所有成员',
+      '断开',
+      '正在运行的任务',
+      '保存工作',
+    ])
+      expect(dialog).toContain(text);
+    expect(save).not.toHaveBeenCalled();
+    button('[data-cancel-restart]').click();
+    await flushPromises();
+    expect(wrapper.find('[data-confirm-restart]').exists()).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    let finish!: (response: Response) => void;
+    save.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await restart!.trigger('click');
+    await flushPromises();
+    const submit = button('[data-confirm-restart]');
+    submit.click();
+    submit.click();
+    await flushPromises();
+    expect(submit.disabled).toBe(true);
+    expect(button('[data-cancel-restart]').disabled).toBe(true);
+    expect(wrapper.text()).toContain('正在重启');
+    button('.admin-dialog .el-dialog__headerbtn').click();
+    await flushPromises();
+    expect(wrapper.get('.admin-dialog').isVisible()).toBe(true);
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      accessVersion: item.accessVersion,
+    });
+    const post = calls().find(
+      ({ url }) => url.pathname === base + '/' + item.instanceId + '/restart',
+    )!.init!;
+    expect(post.method).toBe('POST');
+    expect(post.credentials).toBe('same-origin');
+    expect(post.redirect).toBe('error');
+    expect(new Headers(post.headers).get('X-Auriga-CSRF')).toBe('test');
+    finish(json({ restarted: true }));
+    await flushPromises();
+    expect(rows).toHaveBeenCalledTimes(3);
+    expect(wrapper.text()).toContain('“Lab”已重启');
+    expect(wrapper.find('[data-confirm-restart]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+  it.each([
+    [401, 'common.unauthenticated', 'Your session expired'],
+    [403, 'common.forbidden', 'Managing agents requires'],
+    [403, 'iam.step_up_required', 'verify your identity'],
+    [409, 'common.conflict', 'instance is busy'],
+    [412, 'common.precondition_failed', 'access has changed'],
+    [503, 'common.unavailable', 'Could not confirm the restart'],
+    [200, 'invalid', 'Could not confirm the restart'],
+    [202, 'accepted', 'Could not confirm the restart'],
+  ] as const)(
+    'never replays or assumes restart completion after %s %s',
+    async (status, code, message) => {
+      const { wrapper, save } = await render(undefined, [permission], 'en');
+      save.mockReturnValueOnce(
+        status === 202 ? json({ restarted: true }, 202) : problem(code, status),
+      );
+      await wrapper.get('[data-restart-agent]').trigger('click');
+      await flushPromises();
+      expect(wrapper.get('.admin-dialog').text()).toContain(
+        'All members and administrators',
+      );
+      button('[data-confirm-restart]').click();
+      await flushPromises();
+      expect(wrapper.get('[role=alert]').text()).toContain(message);
+      expect(wrapper.text()).not.toContain('DO-NOT-RENDER');
+      expect(wrapper.find('[data-restart-agent]').exists()).toBe(false);
+      await wrapper.get('[data-refresh-agents]').trigger('click');
+      await flushPromises();
+      expect(save).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    },
+  );
   it.each(['personal', 'shared', 'unpublished'])(
     'lands on the %s management row without opening access or sharing from an expired workspace',
     async (mode) => {

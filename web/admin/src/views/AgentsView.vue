@@ -16,6 +16,7 @@ import RuntimeModuleShell from '../admin/ui/RuntimeModuleShell.vue';
 import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
 import AdminStatus from '../admin/ui/AdminStatus.vue';
 import AgentRename from './AgentRename.vue';
+import AgentRestart from './AgentRestart.vue';
 import AgentAccess from './AgentAccess.vue';
 import AgentSharing from './AgentSharing.vue';
 
@@ -48,6 +49,12 @@ const { t } = useI18n({
       renamed: '显示名称已更新。',
       nameChanged: '实例或名称已变化，请刷新后重新命名。',
       nameUncertain: '未能核实新名称，请刷新列表后核对。',
+      restart: '重启实例',
+      restarted: '“{name}”已重启。成员可从门户重新进入。',
+      restartBusy: '实例正忙，未执行此次重启。请稍后刷新状态。',
+      restartVerify: '请重新登录管理台，完成身份验证后再确认重启。',
+      restartUncertain:
+        '未能确认重启结果。请先刷新列表并打开管理界面核实实例状态，避免重复重启。',
       user: '使用人',
       actions: '操作',
       open: '打开管理界面',
@@ -93,6 +100,14 @@ const { t } = useI18n({
       nameChanged: 'The deployment or name changed. Refresh before renaming.',
       nameUncertain:
         'Could not verify the new name. Refresh to check the list.',
+      restart: 'Restart instance',
+      restarted: '“{name}” restarted. Members can reopen it from the portal.',
+      restartBusy:
+        'The instance is busy. This request did not restart it. Refresh shortly.',
+      restartVerify:
+        'Sign in to the console again to verify your identity before confirming the restart.',
+      restartUncertain:
+        'Could not confirm the restart. Refresh the list and check the admin view before restarting again.',
       user: 'Assigned to',
       actions: 'Actions',
       open: 'Open admin view',
@@ -118,8 +133,9 @@ const router = useRouter();
 const canReadNetwork = ref(false);
 const canReadMembers = ref(false);
 const names = ref<Record<string, string>>({});
-const notice = ref<{ instanceId: string; key: string }>();
+const notice = ref<{ instanceId: string; key: string; name?: string }>();
 const editing = shallowRef<CloudAgent>();
+const restarting = shallowRef<CloudAgent>();
 async function authorize() {
   const { permissions } = await adminApi.membership();
   if (!permissions.includes(manageAgentsPermission))
@@ -167,12 +183,17 @@ const focusHint = computed(() => {
 watch(visibleAgents, (agents) => {
   if (editing.value && !agents.includes(editing.value))
     editing.value = undefined;
+  if (restarting.value && !agents.includes(restarting.value))
+    restarting.value = undefined;
 });
 const selected = computed(() =>
   focused.value
     ? undefined
     : items.value.find((agent) => agent.instanceId === route.query.instanceId),
 );
+watch(selected, (agent) => {
+  if (agent) restarting.value = undefined;
+});
 
 const visibleNotice = computed(() => {
   const result = notice.value;
@@ -257,9 +278,26 @@ async function renamed(instanceId: string, name: string) {
       : 'nameUncertain',
   };
 }
+async function restarted(agent: CloudAgent) {
+  restarting.value = undefined;
+  notice.value = {
+    instanceId: agent.instanceId,
+    key: 'restarted',
+    name: agent.name,
+  };
+  await refresh();
+}
 function invalidated(
   reason:
-    'forbidden' | 'changed' | 'uncertain' | 'nameChanged' | 'nameUncertain',
+    | 'forbidden'
+    | 'changed'
+    | 'uncertain'
+    | 'nameChanged'
+    | 'nameUncertain'
+    | 'expired'
+    | 'restartVerify'
+    | 'restartBusy'
+    | 'restartUncertain',
 ) {
   clear();
   notice.value = undefined;
@@ -272,7 +310,9 @@ onMounted(reload);
 <template>
   <RuntimeModuleShell>
     <div class="agent-toolbar">
-      <p v-if="visibleNotice" role="status">{{ t(visibleNotice) }}</p>
+      <p v-if="visibleNotice" role="status">
+        {{ t(visibleNotice, { name: notice?.name }) }}
+      </p>
       <ElButton data-refresh-agents :disabled="loading" @click="reload"
         ><AdminRefreshIcon />{{ t(error ? 'retry' : 'refresh') }}</ElButton
       >
@@ -365,6 +405,16 @@ onMounted(reload);
             </td>
             <td>
               <div class="agent-buttons">
+                <ElButton
+                  data-restart-agent
+                  :disabled="
+                    agent.status !== 'ready' ||
+                    opening.has(agent.instanceId) ||
+                    !!restarting
+                  "
+                  @click="restarting = agent"
+                  >{{ t('restart') }}</ElButton
+                >
                 <ElButton data-agent-access @click="select(agent.instanceId)">{{
                   t('access')
                 }}</ElButton>
@@ -388,6 +438,13 @@ onMounted(reload);
         </tbody>
       </table>
     </template>
+    <AgentRestart
+      v-if="restarting && !selected"
+      :agent="restarting"
+      @close="restarting = undefined"
+      @saved="restarted"
+      @invalidated="invalidated"
+    />
     <AgentRename
       v-if="editing && !selected"
       :agent="editing"
