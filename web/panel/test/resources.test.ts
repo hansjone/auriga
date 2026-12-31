@@ -4449,7 +4449,7 @@ it.each(['plugin', 'skill'] as const)(
       kind === 'plugin' ? [f.pack.id + '/' + f.version.id + '/2'] : [],
     );
     if (kind === 'plugin') {
-      expect(w.text()).toContain('Restart cloud DSH to apply.');
+      expect(w.text()).toContain('Restart DSH to apply.');
       expect(w.text()).not.toContain('Quit and reopen Auriga');
     }
   },
