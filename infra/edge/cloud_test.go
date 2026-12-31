@@ -32,6 +32,7 @@ const (
 )
 
 type cloudMock struct {
+	restarts              []string
 	mu                    sync.Mutex
 	rows                  map[string]*wv.CloudGrant
 	listError             codes.Code
@@ -196,7 +197,7 @@ func (c *cloudMock) PrepareCloudNetworkTicket(_ context.Context, r *wv.PrepareCl
 func (c *cloudMock) probe(_ context.Context, _ cloudAgent) cloudProbe {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return cloudProbe{ready: !c.unavailable, capable: c.sharing, networkCapable: c.sharing, paused: c.paused}
+	return cloudProbe{ready: !c.unavailable, capable: c.sharing, networkCapable: c.sharing, paused: c.paused, restartCapable: true}
 }
 func (c *cloudMock) activate(context.Context, *InstBinding, cloudAgent) error { return nil }
 func (c *cloudMock) open(_ context.Context, _ *InstBinding, _ cloudAgent) (net.Conn, *cloudNative, error) {

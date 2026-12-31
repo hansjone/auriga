@@ -19,6 +19,7 @@ import (
 // one signed actor and a single private runtime. Even WebSocket upgrades
 // retain the original browser session watcher until the socket closes.
 type cloudRuntime interface {
+	restart(context.Context, *InstBinding, cloudAgent) error
 	probe(context.Context, cloudAgent) cloudProbe
 	messaging(context.Context, *InstBinding, cloudAgent, bool, int64) error
 	activate(context.Context, *InstBinding, cloudAgent) error
@@ -72,7 +73,7 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		fail(errCloudDenied)
 		return
 	}
-	if path != "/_auriga/health" && path != "/_auriga/return" && path != cloudSharing && strings.HasPrefix(path, "/_auriga/") || r.Method == http.MethodConnect || r.Method == http.MethodTrace {
+	if path != "/_auriga/health" && path != "/_auriga/return" && path != cloudSharing && path != cloudRestart && strings.HasPrefix(path, "/_auriga/") || r.Method == http.MethodConnect || r.Method == http.MethodTrace {
 		fail(errCloudMissing)
 		return
 	}
@@ -128,6 +129,12 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 	}
 	if path == "/auriga/cloud/profile" {
 		if err := g.cloudProfile(ctx, w, r, binding, fresh, a); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if path == cloudRestart {
+		if err := g.restartSelf(ctx, w, r, binding, a); err != nil {
 			fail(err)
 		}
 		return

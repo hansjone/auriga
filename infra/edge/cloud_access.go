@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
@@ -21,6 +22,7 @@ import (
 // context. Values in cloudAccess are frozen at issuance and checked again
 // against the registry, the current session and the platform authority.
 type cloudAccess struct {
+	restart  atomic.Pointer[restartConfirmation]
 	agent    cloudAgent
 	site     cloudSite
 	revision int64
