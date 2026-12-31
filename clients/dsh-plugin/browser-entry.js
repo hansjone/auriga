@@ -13766,6 +13766,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-task-links [data-attention=true]{color:var(--dsw-alias-state-warn-primary,inherit)}
 .auriga-file-preview{overflow:auto;max-height:240px;width:100%;white-space:pre-wrap;word-break:break-word;user-select:text;box-sizing:border-box;padding:8px 12px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,#8881)}
 
+/* DSH rc.3 reserves fixed status for Plugins. Its only unpin control is
+   the sibling of the launcher. Hide it from pointer, keyboard and AT. */
+nav button:has(.auriga-sidebar-launcher) + button:has([data-icon^="dsw-icon-pin-fill-"]){display:none}
 .auriga-sidebar-update-label{overflow:hidden;text-overflow:ellipsis}
 .auriga-sidebar-update-spinner{box-sizing:border-box;width:12px;height:12px;flex:none;border:1px solid currentColor;border-right-color:transparent;border-radius:50%;animation:auriga-sidebar-update-spin 1s linear infinite}
 @keyframes auriga-sidebar-update-spin{to{transform:rotate(360deg)}}
@@ -20925,6 +20928,7 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
                 ({ size, active }) =>
                   h(active ? IconUsersOutlineMedium : IconUsersOutlineRegular, {
                     size,
+                    className: 'auriga-sidebar-launcher',
                     'aria-hidden': true,
                   }),
               ),
