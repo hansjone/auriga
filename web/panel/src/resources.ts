@@ -152,6 +152,7 @@ export interface PanelContext {
   fetch?: (path: string, init?: RequestInit) => Promise<Response>;
   listInstalled?: () => Promise<unknown>;
   nativePluginManager?: NativePluginManager;
+  onCloudPluginsPending?: (keys: string[]) => void;
   catalogSession?: { ownerId: string; generation?: string; portal?: true };
   memberResources?: {
     list: (signal: AbortSignal) => Promise<unknown>;
