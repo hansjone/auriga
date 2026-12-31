@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
 		 * checklist) — a stale value here misleads drift reports, so the
 		 * release doc owns this line.
 		 */
-		const PLUGIN_BUILD = "11.29.0";
+		const PLUGIN_BUILD = "12.30.1";
 		// ── Platform seed resolution (defensive — blue-team R3/R4) ─────────────
 		// The host does NOT isolate loader-entry factories: one throwing factory
 		// aggregates into `entries did not activate` and takes the whole web
@@ -1109,6 +1109,11 @@ window.__ModuleLoader__.load({
 			"accent.random": "随机选择预选色",
 			"accent.clear": "恢复主题色",
 			"accent.hint": "自定义强调色是叠加层，不改皮肤本身；「恢复主题色」回到皮肤默认强调色。",
+			"textColor.title": "正文颜色",
+			"textColor.pick": "选择正文颜色",
+			"textColor.preview": "试用",
+			"textColor.exitPreview": "退出试用",
+			"textColor.hint": "只改正文文字的颜色，不改皮肤本身；「试用」只在当前页面预览，退出设置页不会保存，「应用」才写入。",
 			"packs.import": "导入主题包",
 			"packs.share": "复制分享链接",
 			"packs.apply": "应用",
@@ -1247,6 +1252,11 @@ window.__ModuleLoader__.load({
 			"accent.random": "Random preset",
 			"accent.clear": "Reset to theme",
 			"accent.hint": "The custom accent is an override layer — the skin itself is untouched. Reset returns to the skin's own accent.",
+			"textColor.title": "Text colour",
+			"textColor.pick": "Pick text colour",
+			"textColor.preview": "Preview",
+			"textColor.exitPreview": "Exit preview",
+			"textColor.hint": "Recolours the body text only — the skin itself is untouched. Preview is temporary: leaving settings without Apply keeps the old colour.",
 			"packs.import": "Import theme pack",
 			"packs.share": "Copy share link",
 			"packs.apply": "Apply",
@@ -1385,6 +1395,11 @@ window.__ModuleLoader__.load({
 			"accent.random": "プリセットからランダム",
 			"accent.clear": "テーマカラーに戻す",
 			"accent.hint": "カスタムのアクセントカラーはオーバーライド層で、スキン自体は変わりません。「テーマカラーに戻す」でスキン既定に戻ります。",
+			"textColor.title": "本文の色",
+			"textColor.pick": "本文の色を選ぶ",
+			"textColor.preview": "試す",
+			"textColor.exitPreview": "試用を終える",
+			"textColor.hint": "本文の文字色だけを変えます（スキン自体は変わりません）。「試す」はこの画面だけのプレビューで、設定を閉じると保存されません。「適用」で保存します。",
 			"packs.import": "テーマパックを読み込む",
 			"packs.share": "共有リンクをコピー",
 			"packs.apply": "適用",
@@ -1523,6 +1538,11 @@ window.__ModuleLoader__.load({
 			"accent.random": "프리셋에서 무작위",
 			"accent.clear": "테마 색상으로 복원",
 			"accent.hint": "사용자 지정 강조색은 오버레이 레이어이며 스킨 자체는 바뀌지 않습니다. 「테마 색상으로 복원」하면 스킨 기본 강조색으로 돌아갑니다.",
+			"textColor.title": "본문 색상",
+			"textColor.pick": "본문 색 선택",
+			"textColor.preview": "미리 보기",
+			"textColor.exitPreview": "미리 보기 종료",
+			"textColor.hint": "본문 글자 색만 바꾸며 스킨 자체는 그대로입니다. 「미리 보기」는 이 화면에서만 보이고 설정을 닫으면 저장되지 않습니다. 「적용」해야 저장됩니다.",
 			"packs.import": "테마 팩 가져오기",
 			"packs.share": "공유 링크 복사",
 			"packs.apply": "적용",
@@ -1661,6 +1681,11 @@ window.__ModuleLoader__.load({
 			"accent.random": "Aleatorio del set",
 			"accent.clear": "Restablecer color del tema",
 			"accent.hint": "El acento personalizado es una capa de superposición: la piel no cambia. «Restablecer color del tema» vuelve al acento propio de la piel.",
+			"textColor.title": "Color del texto",
+			"textColor.pick": "Elegir color del texto",
+			"textColor.preview": "Probar",
+			"textColor.exitPreview": "Salir de la prueba",
+			"textColor.hint": "Solo cambia el color del texto del cuerpo, no la piel. «Probar» es una vista previa temporal: si sales de ajustes sin «Aplicar», se conserva el color anterior.",
 			"packs.import": "Importar paquete de tema",
 			"packs.share": "Copiar enlace para compartir",
 			"packs.apply": "Aplicar",
@@ -1799,6 +1824,11 @@ window.__ModuleLoader__.load({
 			"accent.random": "Aléatoire dans la palette",
 			"accent.clear": "Rétablir la couleur du thème",
 			"accent.hint": "L'accent personnalisé est une surcouche : l'apparence reste intacte. « Rétablir la couleur du thème » revient à l'accent d'origine.",
+			"textColor.title": "Couleur du texte",
+			"textColor.pick": "Choisir la couleur du texte",
+			"textColor.preview": "Essayer",
+			"textColor.exitPreview": "Quitter l'aperçu",
+			"textColor.hint": "Ne change que la couleur du texte courant, pas le thème. « Essayer » n'est qu'un aperçu : quitter les réglages sans « Appliquer » garde l'ancienne couleur.",
 			"packs.import": "Importer un pack de thème",
 			"packs.share": "Copier le lien de partage",
 			"packs.apply": "Appliquer",
@@ -1937,6 +1967,11 @@ window.__ModuleLoader__.load({
 			"accent.random": "Zufällig aus der Palette",
 			"accent.clear": "Auf Theme zurücksetzen",
 			"accent.hint": "Die eigene Akzentfarbe ist eine Überlagerung, der Skin bleibt unberührt. »Auf Theme zurücksetzen« kehrt zur Akzentfarbe des Skins zurück.",
+			"textColor.title": "Textfarbe",
+			"textColor.pick": "Textfarbe wählen",
+			"textColor.preview": "Testen",
+			"textColor.exitPreview": "Test beenden",
+			"textColor.hint": "Ändert nur die Farbe des Fließtexts, nicht das Skin selbst. „Testen“ ist eine Vorschau: Wer die Einstellungen ohne „Anwenden“ verlässt, behält die alte Farbe.",
 			"packs.import": "Theme-Paket importieren",
 			"packs.share": "Freigabelink kopieren",
 			"packs.apply": "Anwenden",
@@ -2075,6 +2110,11 @@ window.__ModuleLoader__.load({
 			"accent.random": "Случайный из набора",
 			"accent.clear": "Вернуть цвет темы",
 			"accent.hint": "Свой акцентный цвет — это наложение, сам скин не меняется. «Вернуть цвет темы» вернёт акцент скина.",
+			"textColor.title": "Цвет текста",
+			"textColor.pick": "Выбрать цвет текста",
+			"textColor.preview": "Примерить",
+			"textColor.exitPreview": "Выйти из примера",
+			"textColor.hint": "Меняет только цвет основного текста, не саму тему. «Примерить» — временный предпросмотр: без «Применить» при выходе из настроек цвет останется прежним.",
 			"packs.import": "Импорт пакета темы",
 			"packs.share": "Скопировать ссылку",
 			"packs.apply": "Применить",
@@ -3010,6 +3050,7 @@ window.__ModuleLoader__.load({
 		let wallpaperTokenOverrides = {};
 		let popupTokenOverrides = {};
 		let accentTokenOverrides = {};
+		let textColorTokenOverrides = {};
 		/**
 		 * Canonical form of the map our live layer was installed with. GitCode issue #5:
 		 * the host emits `theme/change` on EVERY publish, so a neighbour answering on a
@@ -3056,6 +3097,7 @@ window.__ModuleLoader__.load({
 				const overrides = {
 					...popupTokenOverrides,
 					...accentTokenOverrides,
+					...textColorTokenOverrides,
 					...wallpaperTokenOverrides
 				};
 				if (Object.keys(overrides).length > 0) {
@@ -7664,6 +7706,7 @@ window.__ModuleLoader__.load({
 		/** localStorage keys for P0 state. */
 		const PACKS_KEY = "dsh-dream-skin:packs"; // JSON array of remote/manual pack manifests
 		const ACCENT_KEY = "dsh-dream-skin:accent"; // hex accent (#rrggbb) or "system"
+		const TEXT_COLOR_KEY = "dsh-dream-skin:text-color"; // #rrggbb override for --dsw-alias-label-primary; absent = follow the theme
 		const FAVORITES_KEY = "dsh-dream-skin:favorites"; // JSON array of theme/ pack ids
 		const WALLPAPER_URL_KEY = "dsh-dream-skin:wallpaper-url";
 		const WALLPAPER_KIND_KEY = "dsh-dream-skin:wallpaper-kind"; // 'image'|'url'|'gradient'
@@ -8089,6 +8132,13 @@ window.__ModuleLoader__.load({
 			return typeof brand === "string" && looksLikeColor(brand) ? brand : null;
 		}
 
+		/** The active skin's own primary text ink (#rrggbb) or null — the row's "no override" display. */
+		function resolveTextBase(snapshot) {
+			const active = snapshot && snapshot.active;
+			const ink = active && active.tokens ? active.tokens["--dsw-alias-label-primary"] : null;
+			return normalizeHex(ink);
+		}
+
 		//#region dsh-dream-skin: P0 favorites + surprise-me
 		/** Read the favorites id list (built-in skins + imported pack ids). */
 		function readFavorites() {
@@ -8145,6 +8195,21 @@ window.__ModuleLoader__.load({
 					sync: (d, accent, base, revision) => {
 						if (revision <= d.revision) return;
 						d.accent = accent;
+						d.base = base;
+						d.revision = revision;
+					}
+				}
+			});
+		}
+
+		/** 正文颜色 row slot store: the persisted colour + the active theme's own primary ink. */
+		function createTextColorStore() {
+			return (0, _runtime_client.defineStore)({
+				init: () => ({ color: null, base: null, revision: -1 }),
+				actions: {
+					sync: (d, color, base, revision) => {
+						if (revision <= d.revision) return;
+						d.color = color;
 						d.base = base;
 						d.revision = revision;
 					}
@@ -8430,6 +8495,46 @@ window.__ModuleLoader__.load({
 		function setAccent(ctx, value) {
 			writeStorage(ACCENT_KEY, value === null || value === DEFAULT_ACCENT ? null : String(value));
 			return applyAccent(ctx);
+		}
+		//#endregion
+
+		//#region dsh-dream-skin: 正文颜色 override (GitCode issue #9)
+		/** Token the 正文颜色 row overrides — the primary label ink only. */
+		const TEXT_COLOR_TOKENS = ["--dsw-alias-label-primary"];
+		/** Transient 试用 colour: previews the layer without writing storage. */
+		let textColorPreview = null;
+
+		/** Persisted body-text colour (#rrggbb) or null (follow the theme). */
+		function readTextColor() {
+			return normalizeHex(readStorage(TEXT_COLOR_KEY));
+		}
+
+		/** Rebuild the text-colour layer from preview ?? persisted and publish it. */
+		function applyTextColor(ctx) {
+			const active = textColorPreview !== null ? textColorPreview : readTextColor();
+			if (active === null) {
+				textColorTokenOverrides = {};
+			} else {
+				const pair = { light: active, dark: active };
+				const overrides = {};
+				for (const name of TEXT_COLOR_TOKENS) overrides[name] = pair;
+				textColorTokenOverrides = overrides;
+			}
+			applyCombinedTokenOverrides(ctx);
+			return active;
+		}
+
+		/** Persist (or clear with null) the body-text colour; a 试用 preview ends here. */
+		function setTextColor(ctx, value) {
+			writeStorage(TEXT_COLOR_KEY, value === null ? null : normalizeHex(value));
+			textColorPreview = null;
+			return applyTextColor(ctx);
+		}
+
+		/** 试用: apply a transient colour that is never persisted (null ends the preview). */
+		function previewTextColor(ctx, value) {
+			textColorPreview = value === null ? null : normalizeHex(value);
+			return applyTextColor(ctx);
 		}
 		//#endregion
 
@@ -9370,6 +9475,14 @@ window.__ModuleLoader__.load({
 		}
 
 		/** Re-render the wallpaper backdrop from the current config. */
+		function aurigaFactoryGlow(ctx, snapshot = null) {
+			if (readWallpaperKind() !== "image" || readWallpaper() !== FACTORY_DEFAULTS[WALLPAPER_KEY]) return null;
+			const active = rawActiveTheme(snapshot || ctx.theme.getTheme());
+			// Native light and imported light themes need a light canvas too.
+			return wallpapersSuggestionsFor(active.id) ??
+				(active.colorScheme === "light" ? wallpapersSuggestionsFor("mist") : null);
+		}
+
 		function applyWallpaper2(ctx, snapshot = null) {
 			// Re-entrancy guard: overrideTokens() below emits `theme/change`, which our
 			// syncSkin listener would answer by calling applyWallpaper2 again — that
@@ -9378,7 +9491,8 @@ window.__ModuleLoader__.load({
 			if (_applyingWallpaper) return;
 			_applyingWallpaper = true;
 			try {
-				const bg = wallpaperBackgroundCss();
+				const factoryGlow = aurigaFactoryGlow(ctx, snapshot);
+				const bg = factoryGlow ?? wallpaperBackgroundCss();
 				const urlIsSet = bg !== null;
 				if (!urlIsSet) {
 					teardownWallpaper(ctx);
@@ -9402,12 +9516,14 @@ window.__ModuleLoader__.load({
 				// A portrait image under contain/blur would leave wide side bands, so it
 				// repeats side by side at full height instead (centred copy in the middle).
 				// The tiles fill the viewport, which makes the bleed layer pointless.
-				const tile = fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;
+				const tile = factoryGlow === null && fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;
 				const frameX = kindIsGradient ? DEFAULT_WALLPAPER_POS : readWallpaperPosX();
 				const frameY = kindIsGradient ? DEFAULT_WALLPAPER_POS : readWallpaperPosY();
 				const zoom = kindIsGradient ? DEFAULT_WALLPAPER_ZOOM : readWallpaperZoom();
 				wallpaperEl.style.backgroundImage = bg;
-				wallpaperEl.style.backgroundSize = tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";
+				wallpaperEl.style.backgroundSize = factoryGlow !== null
+					? (fit === "cover" ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "min(100vw, 177.777778vh) min(100vh, 56.25vw)")
+					: tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";
 				wallpaperEl.style.backgroundRepeat = tile ? "repeat-x" : "no-repeat";
 				wallpaperEl.style.backgroundPosition = `${axisPosition(frameX, "vw")} ${axisPosition(frameY, "vh")}`;
 				// `filter: blur()` is applied BEFORE `transform`, so BOTH the feather radius and
@@ -9433,6 +9549,7 @@ window.__ModuleLoader__.load({
 						document.body.insertBefore(wallpaperBleedEl, wallpaperEl);
 					}
 					wallpaperBleedEl.style.backgroundImage = bg;
+					wallpaperBleedEl.style.backgroundSize = factoryGlow !== null ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "cover";
 					wallpaperBleedEl.style.filter = `blur(${blur + WALLPAPER_FIT_BLEED_BLUR}px)`;
 					// The halo frames the SAME crop as the image, but its overscale is clamped at
 					// the creation value: `1.2 * zoom` alone drops under a viewport-sized box below
@@ -9749,7 +9866,7 @@ window.__ModuleLoader__.load({
 				WALLPAPER_REFRESH_KEY, SIDEBAR_OPACITY_KEY, SIDEBAR_LINK_KEY,
 				WALLPAPER_FIT_KEY, WALLPAPER_ROTATION_KEY, WALLPAPER_FOLDER_KEY,
 				WALLPAPER_POS_X_KEY, WALLPAPER_POS_Y_KEY, WALLPAPER_ZOOM_KEY,
-				ACCENT_KEY, PACKS_KEY, FAVORITES_KEY, BUILTIN_LAST_KEY,
+				ACCENT_KEY, TEXT_COLOR_KEY, PACKS_KEY, FAVORITES_KEY, BUILTIN_LAST_KEY,
 				COMPOSER_OPACITY_KEY, MODAL_OPACITY_KEY, MATERIAL_PRESET_KEY
 			];
 			for (const sk of SENTINEL_KEYS) {
@@ -9824,7 +9941,7 @@ window.__ModuleLoader__.load({
 			// centred (0) / untouched (100%); PERFORMANCE absent is 10.23.0's
 			// "follow the system", which is what ships; BUILTIN_LAST is the issue #11
 			// memory of what `system` resolved to, which the next boot re-derives.
-			ACCENT_KEY, WALLPAPER_POS_X_KEY, WALLPAPER_POS_Y_KEY, WALLPAPER_ZOOM_KEY,
+			ACCENT_KEY, TEXT_COLOR_KEY, WALLPAPER_POS_X_KEY, WALLPAPER_POS_Y_KEY, WALLPAPER_ZOOM_KEY,
 			PERFORMANCE_KEY, BUILTIN_LAST_KEY
 		];
 		/** Settings inside this key go back; the user's list inside it does not. */
@@ -10085,6 +10202,9 @@ window.__ModuleLoader__.load({
 			}
 			// P0: apply the persisted per-user accent override.
 			applyAccent(ctx);
+			// 正文颜色 (GitCode #9): a preview never survives a boot or a factory reset.
+			textColorPreview = null;
+			applyTextColor(ctx);
 
 			// The low-power switch resolves from TWO sources once it is automatic
 			// (issue #110): the durable map (a pinned "1"/"0") and the OS preference.
@@ -10402,6 +10522,107 @@ window.__ModuleLoader__.load({
 							onClick: clearAccent,
 							children: t("accent.clear")
 						})
+					})
+				]
+			});
+		}
+
+		/**
+		 * 正文颜色 row (GitCode issue #9): pick a colour for --dsw-alias-label-primary,
+		 * 试用 shows it live without writing storage (the button then reads 退出试用),
+		 * 应用 persists it, 恢复主题色 clears it. Leaving the settings page while a
+		 * 试用 is on reverts it — the unmount cleanup below.
+		 */
+		function TextColorRow({ t, previewTextColor, exitTextColorPreview, applyTextColor, clearTextColor, useStore }) {
+			const color = useStore((s) => s.color);
+			const base = useStore((s) => s.base);
+			const draftState = (0, _react.useState)(null);
+			const draft = draftState[0];
+			const setDraft = draftState[1];
+			const previewState = (0, _react.useState)(false);
+			const previewing = previewState[0];
+			const setPreviewing = previewState[1];
+			(0, _react.useEffect)(() => () => { exitTextColorPreview(); }, []);
+			const validDraft = draft === null ? null : normalizeHex(draft);
+			const shown = validDraft || color || base || "#e8e8ea";
+			const togglePreview = () => {
+				if (previewing) {
+					exitTextColorPreview();
+					setPreviewing(false);
+				} else if (validDraft !== null) {
+					previewTextColor(validDraft);
+					setPreviewing(true);
+				}
+			};
+			return (0, react_jsx_runtime.jsxs)("div", {
+				style: blockStyle(false),
+				children: [
+					SectionHeading({ title: t("textColor.title"), help: t("textColor.hint") }),
+					(0, react_jsx_runtime.jsxs)("div", {
+						style: styles.actionRow,
+						children: [
+							(0, react_jsx_runtime.jsx)("span", {
+								style: { ...styles.accentDot, background: shown },
+								children: null
+							}),
+							(0, react_jsx_runtime.jsx)("input", {
+								type: "text",
+								"aria-label": t("accent.hex"),
+								placeholder: "#rrggbb",
+								spellCheck: false,
+								value: draft === null ? shown : draft,
+								style: styles.accentHex,
+								onChange: (event) => {
+									const next = event.target.value;
+									setDraft(next);
+									if (previewing && normalizeHex(next) !== null) previewTextColor(next);
+								}
+							}),
+							(0, react_jsx_runtime.jsx)("input", {
+								type: "color",
+								"aria-label": t("textColor.pick"),
+								value: shown,
+								style: styles.colorWell,
+								onChange: (event) => {
+									const next = event.target.value;
+									setDraft(next);
+									if (previewing) previewTextColor(next);
+								}
+							})
+						]
+					}),
+					(0, react_jsx_runtime.jsxs)("div", {
+						style: styles.actionRow,
+						children: [
+							(0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								style: styles.button,
+								disabled: !previewing && validDraft === null,
+								onClick: togglePreview,
+								children: previewing ? t("textColor.exitPreview") : t("textColor.preview")
+							}),
+							(0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								style: styles.button,
+								disabled: validDraft === null,
+								onClick: () => {
+									applyTextColor(validDraft);
+									setDraft(null);
+									setPreviewing(false);
+								},
+								children: t("accent.apply")
+							}),
+							(0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								style: { ...styles.button, ...styles.buttonDanger },
+								onClick: () => {
+									clearTextColor();
+									setDraft(null);
+									setPreviewing(false);
+								},
+								children: t("accent.clear")
+							})
+						]
 					})
 				]
 			});
@@ -10866,7 +11087,8 @@ window.__ModuleLoader__.load({
 			// callback reads it, so nothing is restored after an explicit reset.
 			let skinRestoreCount = 0;
 			const MAX_SKIN_RESTORES = 8;
-			let restoreTimer = null;
+			let restoreQueued = false;
+			let restoreDisposed = false;
 			const restoreSavedSkin = () => {
 				if (skinRestoreCount >= MAX_SKIN_RESTORES) return;
 				const savedSkin = readSavedSkin();
@@ -10889,8 +11111,18 @@ window.__ModuleLoader__.load({
 				}
 			};
 			const scheduleSkinRestore = () => {
-				if (restoreTimer !== null) clearTimeout(restoreTimer);
-				restoreTimer = setTimeout(restoreSavedSkin, 0);
+				if (restoreQueued || restoreDisposed) return;
+				restoreQueued = true;
+				// Microtask, not setTimeout(…, 0): the host re-adopts ui-theme on every settings
+				// write and publishes a built-in snapshot that strips our tokens. A timer lands
+				// after the next paint (one visible built-in frame); this checkpoint runs before
+				// rendering and outside the emit loop that would hand later listeners the stale
+				// built-in snapshot.
+				Promise.resolve().then(() => {
+					restoreQueued = false;
+					if (restoreDisposed) return;
+					restoreSavedSkin();
+				});
 			};
 			restoreSavedSkin();
 			// Built-in preference durability (issue #11): DSH persists the built-in
@@ -10982,7 +11214,7 @@ window.__ModuleLoader__.load({
 			disarmReset();
 			scheduleSkinRestore();
 			ctx.effect(() => () => {
-				if (restoreTimer !== null) clearTimeout(restoreTimer);
+				restoreDisposed = true;
 				if (builtinSettleTimer !== null) clearTimeout(builtinSettleTimer);
 				if (resetTimer !== null) clearTimeout(resetTimer);
 				// Adversarial-review F4: stop the composer marker's poll timer and
@@ -10990,7 +11222,7 @@ window.__ModuleLoader__.load({
 				// B9 again, one level further: the marker's observer is MODULE-scope like the
 				// wash and the sheet, so a stale generation must not stop what the live one is
 				// still using — and because its latch never re-armed once cleared, the unguarded
-				// stop was PERMANENT rather than transient (see stopComposerMarker). The three
+				// stop was PERMANENT rather than transient (see stopComposerMarker). The two
 				// timers above are declared inside apply(), so they stay outside the guard.
 				if (holdsPageOwner(owner)) stopComposerMarker();
 			}, "dsh-dream-skin: sticky skin + built-in restore");
@@ -11923,6 +12155,38 @@ window.__ModuleLoader__.load({
 				inject: accentInjected
 			}, AccentRow));
 
+			// 正文颜色 row (GitCode issue #9). The row sits in the theme zone, right below the accent.
+			const textColorStore = createTextColorStore();
+			let textColorBound;
+			let textColorRevision = 0;
+			const syncTextColor = () => textColorBound?.sync(
+				readTextColor(),
+				resolveTextBase(ctx.theme.getTheme()),
+				++textColorRevision
+			);
+			const textColorInjected = (actions) => {
+				textColorBound = actions;
+				textColorBound?.sync(readTextColor(), resolveTextBase(ctx.theme.getTheme()), ++textColorRevision);
+				return {
+					previewTextColor: (value) => { previewTextColor(ctx, value); },
+					exitTextColorPreview: () => { if (textColorPreview !== null) previewTextColor(ctx, null); },
+					applyTextColor: (value) => { setTextColor(ctx, value); syncTextColor(); },
+					clearTextColor: () => { setTextColor(ctx, null); syncTextColor(); }
+				};
+			};
+			ctx.slots.inject("settings.dreamSkin.item", () => ctx.slots.register({
+				name: "settings.dreamSkin.item",
+				id: "dream-skin-text-color",
+				order: 27,
+				store: textColorStore,
+				locale: SETTINGS_NS,
+				inject: textColorInjected
+			}, TextColorRow));
+			// A skin switch changes the theme's own ink; the row's "no override" display follows it.
+			ctx.on("theme/change", (snapshot) => {
+				textColorBound?.sync(readTextColor(), resolveTextBase(snapshot), ++textColorRevision);
+			});
+
 			// P0: theme-pack library + favorites + surprise-me row.
 			const packStore = createPackStore();
 			let packBound;
@@ -11989,6 +12253,7 @@ window.__ModuleLoader__.load({
 							restorePersistedState(ctx);
 							syncSkin(ctx.theme.getTheme());
 							syncAccent();
+							syncTextColor();
 							syncAdvWallpaper();
 							syncGlass();
 							syncModalOpacity();
