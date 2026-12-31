@@ -524,6 +524,36 @@ test('the browser tab uses the Auriga name and icon while following the active s
   }
 });
 
+test('only the Auriga sidebar launcher hides its native unpin button', () => {
+  const host = surfaceHost(async () => response());
+  try {
+    const { document, window } = host;
+    const { Component } = host.registrations.get('sidebar.panellist');
+    const nav = document.createElement('nav');
+    document.body.append(nav);
+    // DSH rc.3 PanelRow renders the launcher and its unpin button as siblings.
+    const row = (iconClass) => {
+      const entry = document.createElement('div');
+      entry.innerHTML = `<button><span><svg class="${iconClass}"></svg></span></button>
+        <button><svg data-icon="dsw-icon-pin-fill-regular"></svg></button>`;
+      nav.append(entry);
+      return entry.children;
+    };
+    const visible = (node) => window.getComputedStyle(node).display !== 'none';
+    const [, otherPin] = row('other');
+    for (const active of [false, true]) {
+      const icon = Component({ size: 16, active });
+      const [launcher, pin] = row(icon.props.className);
+      assert.ok(visible(launcher));
+      assert.ok(!visible(pin));
+      assert.ok(visible(otherPin));
+    }
+  } finally {
+    host.dispose();
+    host.close();
+  }
+});
+
 test('sidebar label uses the native SlotLabel getter contract across host locale changes', () => {
   const host = surfaceHost(async () => response());
   try {
