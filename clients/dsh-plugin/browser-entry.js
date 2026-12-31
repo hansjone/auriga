@@ -2416,6 +2416,13 @@ window.__ModuleLoader__.load({
 				// (9.26.1 adjudication P0-4).
 				settleHostProbe();
 				const hostKeys = Object.keys(parsed.value);
+				const builtin = parsed.value[BUILTIN_LAST_KEY];
+				if ((builtin === "light" || builtin === "dark") &&
+					!hostKeys.includes(STORAGE_KEY) && !writtenKeys.has(BUILTIN_LAST_KEY) &&
+					factorySnapshot.has(STORAGE_KEY) && factorySnapshot.get(STORAGE_KEY) === readSavedSkin()) {
+					// Use the regular adoption path to clear the seed and its provenance together.
+					parsed = { ...parsed, value: { ...parsed.value, [STORAGE_KEY]: null } };
+				}
 				let adopted = false;
 				for (const [key, value] of Object.entries(parsed.value)) {
 					// Factory-seeded keys are PROVISIONAL (blue-team B1): the durable

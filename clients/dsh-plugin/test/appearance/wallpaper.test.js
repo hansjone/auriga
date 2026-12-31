@@ -20,7 +20,11 @@ async function mount(t, saved = {}, local = {}) {
   for (const [key, value] of Object.entries(local))
     window.localStorage.setItem(prefix + key, value);
   const rows = new Map();
-  const themes = [{ id: 'light', colorScheme: 'light', tokens: {} }];
+  const themes = ['light', 'dark'].map((id) => ({
+    id,
+    colorScheme: id,
+    tokens: {},
+  }));
   let active = themes[0];
   let plugin;
   window.__ModuleLoader__ = {
@@ -31,7 +35,7 @@ async function mount(t, saved = {}, local = {}) {
     },
   };
   window.fetch = async () => ({
-    json: async () => ({ ok: true, value: saved }),
+    json: async () => ({ ok: true, value: await saved }),
   });
   window.eval(browser);
   plugin.install({
@@ -85,6 +89,29 @@ test('fresh installs start on iOS Flat and keep existing local or host choices',
   assert.equal(local.active(), 'ember');
   const host = await mount(t, { [prefix + 'skin']: 'rose' });
   assert.equal(host.active(), 'rose');
+});
+
+test('native host choices supersede only a factory-seeded skin', async (t) => {
+  for (const id of ['light', 'dark']) {
+    const saved = { [prefix + 'builtin-last']: id };
+    const remote = await mount(t, saved);
+    assert.equal(remote.active(), id);
+    assert.equal(remote.read('skin'), null);
+    const local = await mount(t, saved, { skin: 'ivory' });
+    assert.equal(local.active(), 'ivory');
+    const explicit = await mount(t, { ...saved, [prefix + 'skin']: 'rose' });
+    assert.equal(explicit.active(), 'rose');
+  }
+});
+
+test('a theme selected while the host loads wins over its native preference', async (t) => {
+  const { promise, resolve } = Promise.withResolvers();
+  const app = await mount(t, promise);
+  app.skin.setSkin('rose');
+  resolve({ [prefix + 'builtin-last']: 'dark' });
+  await setImmediate();
+  assert.equal(app.read('skin'), 'rose');
+  assert.equal(app.active(), 'rose');
 });
 
 test('the packaged factory wallpaper tracks each skin without overwriting the image', async (t) => {

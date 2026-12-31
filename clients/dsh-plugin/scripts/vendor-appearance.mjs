@@ -146,15 +146,29 @@ client = client.replace(
   'const FACTORY_SKIN_ID = "ivory"',
 );
 
-// Keep the stored image intact. The factory SVG may arrive from the host
-// after the saved skin, including on upgrades and after a factory reset.
-function patchWallpaper(anchor, replacement) {
+function patchAppearance(anchor, replacement) {
   if (client.split(anchor).length !== 2) {
-    throw new Error(`Unexpected dream-skin wallpaper code: ${anchor}`);
+    throw new Error(`Unexpected dream-skin appearance code: ${anchor}`);
   }
   client = client.replace(anchor, () => replacement);
 }
-patchWallpaper(
+// A native choice deletes the host's skin key. Only withdraw a proven
+// factory seed, never a local selection (even if it matches the default).
+patchAppearance(
+  'const hostKeys = Object.keys(parsed.value);',
+  `const hostKeys = Object.keys(parsed.value);
+				const builtin = parsed.value[BUILTIN_LAST_KEY];
+				if ((builtin === "light" || builtin === "dark") &&
+					!hostKeys.includes(STORAGE_KEY) && !writtenKeys.has(BUILTIN_LAST_KEY) &&
+					factorySnapshot.has(STORAGE_KEY) && factorySnapshot.get(STORAGE_KEY) === readSavedSkin()) {
+					// Use the regular adoption path to clear the seed and its provenance together.
+					parsed = { ...parsed, value: { ...parsed.value, [STORAGE_KEY]: null } };
+				}`,
+);
+
+// Keep the stored image intact. The factory SVG may arrive from the host
+// after the saved skin, including on upgrades and after a factory reset.
+patchAppearance(
   'function applyWallpaper2(ctx, snapshot = null) {',
   `function aurigaFactoryGlow(ctx, snapshot = null) {
 			if (readWallpaperKind() !== "image" || readWallpaper() !== FACTORY_DEFAULTS[WALLPAPER_KEY]) return null;
@@ -166,7 +180,7 @@ patchWallpaper(
 
 		function applyWallpaper2(ctx, snapshot = null) {`,
 );
-patchWallpaper(
+patchAppearance(
   'const bg = wallpaperBackgroundCss();',
   `const factoryGlow = aurigaFactoryGlow(ctx, snapshot);
 				const bg = factoryGlow ?? wallpaperBackgroundCss();`,
@@ -174,17 +188,17 @@ patchWallpaper(
 // Give the CSS layers the original 1920 × 1080 image ratio. Otherwise
 // contain and cover would both stretch a gradient to the whole viewport.
 // The fixed-image position/zoom controls keep using the upstream code.
-patchWallpaper(
+patchAppearance(
   'const tile = fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;',
   'const tile = factoryGlow === null && fit !== "cover" && wallpaperIsPortrait(ctx, bg) === true;',
 );
-patchWallpaper(
+patchAppearance(
   'wallpaperEl.style.backgroundSize = tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";',
   `wallpaperEl.style.backgroundSize = factoryGlow !== null
 					? (fit === "cover" ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "min(100vw, 177.777778vh) min(100vh, 56.25vw)")
 					: tile ? "auto 100%" : fit === "cover" ? "cover" : "contain";`,
 );
-patchWallpaper(
+patchAppearance(
   'wallpaperBleedEl.style.backgroundImage = bg;',
   `wallpaperBleedEl.style.backgroundImage = bg;
 					wallpaperBleedEl.style.backgroundSize = factoryGlow !== null ? "max(100vw, 177.777778vh) max(100vh, 56.25vw)" : "cover";`,
