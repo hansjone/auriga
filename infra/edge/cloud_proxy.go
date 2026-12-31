@@ -34,7 +34,8 @@ func (c *cloudGateway) currentBinding(b *InstBinding) bool {
 }
 
 func (c *cloudGateway) openBound(ctx context.Context, b *InstBinding, a cloudAgent) (net.Conn, *cloudNative, error) {
-	lock := c.entryLock(b.InstanceID)
+	lock, release := c.entryLock(b.InstanceID)
+	defer release()
 	lock.RLock()
 	defer lock.RUnlock()
 	if !c.currentBinding(b) {
@@ -164,7 +165,8 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		// The replaced browser usually probes as soon as its socket closes,
 		// before the new worker has finished starting. It must retry instead
 		// of treating a reachable supervisor as a valid session.
-		lock := g.Cloud.entryLock(binding.InstanceID)
+		lock, release := g.Cloud.entryLock(binding.InstanceID)
+		defer release()
 		if !lock.TryRLock() {
 			fail(errCloudUnavailable)
 			return

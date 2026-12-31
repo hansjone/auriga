@@ -398,7 +398,8 @@ func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id strin
 		fail(errCloudRequest)
 		return
 	}
-	lock := g.Cloud.entryLock(id)
+	lock, release := g.Cloud.entryLock(id)
+	defer release()
 	lock.Lock()
 	defer lock.Unlock()
 	stage = "binding"

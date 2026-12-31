@@ -49,7 +49,8 @@ func (g *Gateway) restartSelf(ctx context.Context, w http.ResponseWriter, r *htt
 		if err != nil || json.Unmarshal(fields["token"], &token) != nil || json.Unmarshal(fields["scope"], &requested) != nil {
 			return errCloudRequest
 		}
-		lock := g.Cloud.entryLock(b.InstanceID)
+		lock, release := g.Cloud.entryLock(b.InstanceID)
+		defer release()
 		if !lock.TryLock() {
 			return errCloudBusy
 		}

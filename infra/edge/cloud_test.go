@@ -709,7 +709,8 @@ func TestCloudExplicitLoginSupersedesOnlyPreviousPortalSession(t *testing.T) {
 	}
 	url, late := e.ticket("portal", card)
 	func() {
-		lock := g.Cloud.entryLock(previous.InstanceID)
+		lock, release := g.Cloud.entryLock(previous.InstanceID)
+		defer release()
 		lock.Lock()
 		defer lock.Unlock()
 		e.visit("", "GET", path+"_auriga/health", "", "", first, 503)

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -78,6 +80,36 @@ func TestCloudRestart(t *testing.T) {
 			if shared {
 				other, oc := e.exchange("other", e.list("other", 1)[0])
 				e.visit("", "POST", other+cloudRestart[1:], confirmation, origin, oc, 412)
+				// Hold a different member's restart lock across an HTTP open
+				// and a health probe. Choose an exact collision in the old table.
+				access := &cloudAccess{agent: a, audience: "portal", revision: grant.Revision, shared: true}
+				bucket := func(route string) byte { return sha256.Sum256([]byte(route))[0] }
+				second := access.route(testCloudOther)
+				var first string
+				for i := 0; i < 10000; i++ {
+					route := access.route(fmt.Sprintf("019c8000-0000-7000-8001-%012x", i))
+					if route != second && bucket(route) == bucket(second) {
+						first = route
+						break
+					}
+				}
+				if first == "" || !strings.Contains(other, second) {
+					t.Fatal("missing colliding fixture")
+				}
+				func() {
+					lock, release := g.Cloud.entryLock(first)
+					defer release()
+					lock.Lock()
+					defer lock.Unlock()
+					e.visit("", "GET", other+"_auriga/health", "", "", oc, 200)
+					e.visit("", "GET", other, "", "", oc, 200)
+				}()
+				g.Cloud.entriesMu.Lock()
+				remaining := len(g.Cloud.transitions)
+				g.Cloud.entriesMu.Unlock()
+				if remaining != 0 {
+					t.Fatal("idle entry lock retained")
+				}
 			}
 			e.visit("", "POST", path, confirmation, origin, pc, 200)
 			e.visit("", "POST", path, confirmation, origin, pc, 412)
