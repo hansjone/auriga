@@ -36,6 +36,10 @@ export function controller(
   // browser identity change and spend the replacement user's quota.
   let mainQueue = Promise.resolve();
   let replacing;
+  // null reserves the main profile and excludes all incoming leases while
+  // it is rebuilt. A member restart reserves only its own profile.
+  const restarting = new Set();
+  const admitting = new Set();
   let closing = false;
   function release(grant) {
     if (!grant.active) return;
@@ -53,7 +57,13 @@ export function controller(
   function onExit(worker) {
     for (const grant of grants.values())
       if (grant.worker === worker) release(grant);
-    if (!worker.member && !closing && replacing !== worker) shutdown();
+    if (
+      !worker.member &&
+      !closing &&
+      replacing !== worker &&
+      !restarting.has(null)
+    )
+      shutdown();
   }
   function create(member, catalog = false, shared = false) {
     const entry = spawn(start, member, onExit, catalog, {
@@ -70,8 +80,11 @@ export function controller(
   }
   async function acquire(actor, socket) {
     const key = grantID(actor);
+    const member = actor.operation === 'SHARED' ? actor.member : null;
     if (
       closing ||
+      restarting.has(null) ||
+      restarting.has(member) ||
       grants.has(key) ||
       socket.destroyed ||
       !messaging.admits(actor)
@@ -79,6 +92,7 @@ export function controller(
       throw new Error();
     const grant = {
       key,
+      member,
       audience: actor.audience,
       catalog: actor.catalog === true,
       network: actor.network === true,
@@ -106,7 +120,7 @@ export function controller(
     // ADR 0026: exclusive (LEASE) and admin maintenance share the resident main
     // worker with single-active-grant mutual exclusion so tokens and credentials
     // can never cross between sessions; only multi-user SHARED spawns a member worker.
-    const member = actor.operation === 'SHARED' ? actor.member : null;
+    admitting.add(grant);
     let worker;
     try {
       // Single writer per persistent profile. A new platform session can
@@ -130,6 +144,16 @@ export function controller(
           actor.catalog,
           actor.operation === 'SHARED',
         );
+      // A replacement can fail to start (e.g. a broken plugin). A later
+      // authorized entry may retry without restarting the container.
+      if (!member && !worker) {
+        restarting.add(null);
+        try {
+          worker = await replaceMain();
+        } finally {
+          restarting.delete(null);
+        }
+      }
       if (!member && worker.grant) {
         if (
           worker.grant.audience === 'portal' &&
@@ -168,6 +192,82 @@ export function controller(
     } catch (error) {
       release(grant);
       throw error;
+    } finally {
+      admitting.delete(grant);
+    }
+  }
+  async function replaceMain() {
+    const worker = await create(null, true);
+    try {
+      await worker.ready;
+      if (closing || !worker.cookie) throw new Error();
+      return worker;
+    } catch (error) {
+      await worker.stop();
+      throw error;
+    }
+  }
+  async function restart(actor, socket) {
+    const all = actor.operation === 'RESTART_ALL';
+    if (
+      closing ||
+      socket.destroyed ||
+      actor.audience !== (all ? 'admin' : 'portal')
+    )
+      throw new Error();
+    const busy = () => {
+      send(socket, { ready: false, busy: true });
+      socket.end();
+    };
+    if (
+      restarting.has(null) ||
+      restarting.has(actor.member) ||
+      messaging.changing ||
+      messaging.uncertain
+    )
+      return busy();
+    // A self request has no target field. Resolve the current signed lease
+    // before the first await and never fall back to the main worker.
+    const grant = grants.get(grantID(actor));
+    if (
+      !all &&
+      (!grant?.ready ||
+        !grant.active ||
+        grant.socket.destroyed ||
+        grant.worker?.grant !== grant ||
+        !grant.worker.cookie ||
+        grant.worker.member !== grant.member ||
+        (grant.member !== null && grant.member !== actor.member) ||
+        !messaging.admits(actor))
+    )
+      throw new Error();
+    const member = all ? null : grant.member;
+    if (
+      (!member && (restarting.size || admitting.size)) ||
+      (member && Array.from(admitting).some((g) => g.member === member))
+    )
+      return busy();
+    restarting.add(member);
+    try {
+      if (member) {
+        // release initiates shutdown. A future SHARED lease starts a new
+        // worker on demand, only after this process group has exited.
+        release(grant);
+        await grant.worker.stopped;
+      } else {
+        const targets = all ? [...workers.values()] : [workers.get(null)];
+        if (all) {
+          for (const g of grants.values()) release(g);
+        } else release(grant);
+        await Promise.all(targets.map(async (entry) => (await entry).stop()));
+        if (closing) throw new Error();
+        await replaceMain();
+      }
+      if (closing) throw new Error();
+      send(socket, { ready: true, restarted: true });
+      socket.end();
+    } finally {
+      restarting.delete(member);
     }
   }
   async function changeMessaging(actor, socket) {
@@ -231,6 +331,11 @@ export function controller(
       );
     },
     handle(actor, socket) {
+      if (
+        actor.operation === 'RESTART_SELF' ||
+        actor.operation === 'RESTART_ALL'
+      )
+        return restart(actor, socket);
       if (actor.operation === 'PAUSE' || actor.operation === 'RESUME')
         return changeMessaging(actor, socket);
       if (actor.operation === 'CATALOG') {
@@ -295,6 +400,7 @@ export async function supervise(start, { postgres = null } = {}) {
         challenge,
         keys: keys.map((k) => k.x),
         sharing: 'v1',
+        restart: 'v1',
         network: 'v1',
         paused: messaging.paused,
         uncertain: messaging.uncertain,
