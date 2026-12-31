@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
@@ -21,6 +22,7 @@ import (
 // context. Values in cloudAccess are frozen at issuance and checked again
 // against the registry, the current session and the platform authority.
 type cloudAccess struct {
+	restart  atomic.Pointer[restartConfirmation]
 	agent    cloudAgent
 	site     cloudSite
 	revision int64
@@ -34,14 +36,39 @@ type cloudGateway struct {
 	authority      workspacev1.CloudDshServiceClient
 	sessionContext func(context.Context, string) (context.Context, context.CancelFunc, error)
 	runtime        cloudRuntime
-	transitions    [256]sync.RWMutex
+	entriesMu      sync.Mutex
+	transitions    map[string]*cloudTransition
 	changes        [64]sync.Mutex
 }
 
-// Serialize explicit exchanges with new connections to the same virtual
-// desktop. Never hold this across an HTTP stream or WebSocket lifetime.
-func (c *cloudGateway) entryLock(route string) *sync.RWMutex {
-	return &c.transitions[sha256.Sum256([]byte(route))[0]]
+type cloudTransition struct {
+	lock sync.RWMutex
+	refs int
+}
+
+// Register waiters before they try the lock. Only the exact virtual desktop
+// being restarted may block. Retire idle entries, including invalid routes.
+// Release after unlocking, never across an HTTP stream or WebSocket lifetime.
+func (c *cloudGateway) entryLock(route string) (*sync.RWMutex, func()) {
+	c.entriesMu.Lock()
+	if c.transitions == nil {
+		c.transitions = make(map[string]*cloudTransition)
+	}
+	entry := c.transitions[route]
+	if entry == nil {
+		entry = new(cloudTransition)
+		c.transitions[route] = entry
+	}
+	entry.refs++
+	c.entriesMu.Unlock()
+	return &entry.lock, func() {
+		c.entriesMu.Lock()
+		defer c.entriesMu.Unlock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(c.transitions, route)
+		}
+	}
 }
 
 var (

@@ -2,10 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   departmentDisplay,
   formatResourceTime,
+  pageWindow,
   resourceIcon,
 } from '../src/market-ui';
 
 describe('market-ui helpers', () => {
+  it('shows first, current, adjacent and last pages without redundant ellipses', () => {
+    expect(pageWindow(3, 7)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(pageWindow(1, 10)).toEqual([1, 2, '…', 10]);
+    expect(pageWindow(3, 10)).toEqual([1, 2, 3, 4, '…', 10]);
+    expect(pageWindow(5, 10)).toEqual([1, '…', 4, 5, 6, '…', 10]);
+    expect(pageWindow(8, 10)).toEqual([1, '…', 7, 8, 9, 10]);
+    expect(pageWindow(10, 10)).toEqual([1, '…', 9, 10]);
+  });
+
   it('keeps single departments and omits only the last level of nested paths', () => {
     expect(departmentDisplay('  ')).toBeUndefined();
     expect(departmentDisplay(' / / ')).toBeUndefined();

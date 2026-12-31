@@ -105,9 +105,17 @@ export function authenticate(
       claims.tid !== site.tenantId ||
       !uuid.test(claims.sub) ||
       !uuid.test(claims.sid) ||
-      !['LEASE', 'SHARED', 'PROXY', 'CATALOG', 'NETWORK', 'PAUSE', 'RESUME'].includes(
-        claims.htm,
-      ) ||
+      ![
+        'LEASE',
+        'SHARED',
+        'PROXY',
+        'CATALOG',
+        'NETWORK',
+        'PAUSE',
+        'RESUME',
+        'RESTART_SELF',
+        'RESTART_ALL',
+      ].includes(claims.htm) ||
       !['admin', 'portal'].includes(claims.mtyp) ||
       !Number.isSafeInteger(claims.iat) ||
       !Number.isSafeInteger(claims.exp) ||
@@ -124,7 +132,9 @@ export function authenticate(
     const control = claims.htm === 'PAUSE' || claims.htm === 'RESUME';
     if (
       path.length !== (catalog || network || control ? 5 : 4) ||
-      (claims.htm === 'SHARED' && claims.mtyp !== 'portal') ||
+      ((claims.htm === 'SHARED' || claims.htm === 'RESTART_SELF') &&
+        claims.mtyp !== 'portal') ||
+      (claims.htm === 'RESTART_ALL' && claims.mtyp !== 'admin') ||
       (control &&
         (claims.mtyp !== 'admin' ||
           !/^(0|[1-9][0-9]{0,15})$/.test(path[4]) ||

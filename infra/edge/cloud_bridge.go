@@ -27,11 +27,12 @@ type cloudBridge struct {
 
 type cloudLeaseKey struct{ route, sid, image string }
 type cloudNative struct {
-	Ready  bool   `json:"ready"`
-	Busy   bool   `json:"busy"`
-	Paused *bool  `json:"paused"`
-	Cookie string `json:"cookie"`
-	Port   int    `json:"port"`
+	Restarted bool   `json:"restarted"`
+	Ready     bool   `json:"ready"`
+	Busy      bool   `json:"busy"`
+	Paused    *bool  `json:"paused"`
+	Cookie    string `json:"cookie"`
+	Port      int    `json:"port"`
 }
 type cloudLease struct {
 	done chan struct{}
@@ -45,6 +46,7 @@ func newCloudBridge(g *Gateway) *cloudBridge {
 }
 
 type cloudHello struct {
+	Restart      string   `json:"restart"`
 	InstanceID   string   `json:"instanceId"`
 	TenantID     string   `json:"tenantId"`
 	DeploymentID string   `json:"deploymentId"`
@@ -58,6 +60,7 @@ type cloudHello struct {
 }
 
 type cloudProbe struct {
+	restartCapable                                    bool
 	ready, capable, networkCapable, paused, uncertain bool
 }
 
@@ -81,6 +84,7 @@ func (p cloudProbe) available(audience string, shared bool) bool {
 
 func (h *cloudHello) probe() cloudProbe {
 	return cloudProbe{
+		restartCapable: h.Restart == "v1",
 		ready:          true,
 		capable:        h.Sharing == "v1" && h.Paused != nil && h.Uncertain != nil,
 		networkCapable: h.Network == "v1",
@@ -152,8 +156,13 @@ func (c *cloudBridge) messaging(ctx context.Context, b *InstBinding, a cloudAgen
 
 func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgent, op, extra string) (net.Conn, *bufio.Reader, *cloudNative, error) {
 	control := op == "PAUSE" || op == "RESUME"
+	restart := op == "RESTART_SELF" || op == "RESTART_ALL"
 	lease := op == "LEASE" || op == "SHARED"
 	switch {
+	case restart:
+		if extra != "" || op == "RESTART_SELF" && b.cloud.audience != "portal" || op == "RESTART_ALL" && b.cloud.audience != "admin" {
+			return nil, nil, nil, errCloudDenied
+		}
 	case control:
 		n, err := strconv.ParseUint(extra, 10, 53)
 		if b.cloud.audience != "admin" || err != nil || strconv.FormatUint(n, 10) != extra {
@@ -177,11 +186,11 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 		}
 	}()
 	state := hello.probe()
-	if !state.available(b.cloud.audience, b.cloud.shared) || control && !state.capable {
+	if !state.available(b.cloud.audience, b.cloud.shared) || control && !state.capable || restart && !state.restartCapable {
 		return nil, nil, nil, errCloudUnavailable
 	}
 	wait := 5 * time.Second
-	if lease || control {
+	if lease || control || restart {
 		wait = 40 * time.Second
 	}
 	_ = conn.SetDeadline(time.Now().Add(wait))
@@ -217,10 +226,10 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 	if readCloudLine(reader, &reply) != nil || ctx.Err() != nil {
 		return nil, nil, nil, errCloudUnavailable
 	}
-	if control && reply.Busy {
+	if (control || restart) && reply.Busy {
 		return nil, nil, nil, errCloudBusy
 	}
-	if !reply.Ready || control && (reply.Paused == nil || *reply.Paused != (op == "PAUSE")) {
+	if !reply.Ready || restart && !reply.Restarted || control && (reply.Paused == nil || *reply.Paused != (op == "PAUSE")) {
 		return nil, nil, nil, errCloudUnavailable
 	}
 	if op == "PROXY" {
@@ -229,7 +238,9 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 			return nil, nil, nil, errCloudUnavailable
 		}
 	}
-	if conn.SetDeadline(time.Time{}) != nil {
+	// A restart acknowledgement is terminal. Its peer can already have
+	// closed the one-shot connection when we consume the reply.
+	if !restart && conn.SetDeadline(time.Time{}) != nil {
 		return nil, nil, nil, errCloudUnavailable
 	}
 	ok = true

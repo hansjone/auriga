@@ -222,7 +222,12 @@ async function fixture(http, options = {}) {
       return () => subscriptions.delete(event);
     },
     effect: (fn) => fn(),
-    get: (name) => (name === 'aurigaConsentUI' ? api : undefined),
+    get: (name) =>
+      name === 'remote.pluginManager'
+        ? options.pluginManager
+        : name === 'aurigaConsentUI'
+          ? api
+          : undefined,
   };
   if (options.panel)
     ctx.inject = (deps, fn) =>
@@ -286,6 +291,8 @@ async function fixture(http, options = {}) {
   return {
     render,
     document: dom.window.document,
+    catalogContext: () =>
+      catalogMount.querySelector('auriga-team-panel').context,
     changeScheme: (colorScheme) =>
       subscriptions.get('theme/change')?.({ active: { colorScheme } }),
     requestCatalogSignIn() {
@@ -3828,6 +3835,180 @@ test('regular desktop navigation and feature carousel still include Team and mai
   assert.ok(page.props.items.some((n) => n.id === 'team'));
   const carousel = await f.renderCarousel(page);
   assert.ok(all(carousel).some((node) => node.props?.key === 'team'));
+});
+
+const restartButton = (tree, label) =>
+  all(tree).find((node) => node.type === 'button' && text(node) === label);
+async function cloudRestartFixture(t, scope, response) {
+  const host = 'ffffa7ab-1234-7000-8123-111111111111';
+  const url =
+    scope === 'member'
+      ? 'https://portal.example/i/' + host + '/'
+      : 'https://' + host + '.example/';
+  const token = 'b'.repeat(64);
+  const calls = [],
+    prompts = [];
+  let reloads = 0,
+    unavailable = false;
+  const source = (
+    await readFile(new URL('../src/client.js', import.meta.url), 'utf8')
+  ).replaceAll('window.location.reload()', 'reloadTestPage()');
+  const boot = {
+    mode: 'connect',
+    protocol: 1,
+    pluginVersion: '1.0.0',
+    status: 'unconfigured',
+    cloudEntry: scope === 'member' ? 'portal' : 'admin',
+    portalCatalog: { ownerId: host, generation: 'a'.repeat(64) },
+    localPanel: {
+      source: 'package',
+      entry: 'auriga/local-panel.js',
+      version: '1.0.0',
+      integrity: 'sha384-abc',
+    },
+  };
+  const f = await fixture(
+    async (request, init) => {
+      const link = String(request);
+      if (link === url + '_auriga/restart') {
+        calls.push(init);
+        if (init.method === 'POST') {
+          unavailable = scope === 'member';
+          return response();
+        }
+        return { status: 200, json: async () => ({ scope, token }) };
+      }
+      if (link === url + 'auriga/bootstrap' && unavailable) {
+        unavailable = false;
+        return { status: 503 };
+      }
+      const data =
+        link === url + 'auriga/bootstrap'
+          ? boot
+          : link === url + 'auriga/cloud/profile'
+            ? { entry: scope === 'maintenance' ? 'admin' : 'portal' }
+            : {};
+      return { ok: true, status: 200, json: async () => data };
+    },
+    {
+      url,
+      source,
+      mountCatalog: true,
+      pluginManager: {
+        listBundles: async () => ({ ok: true, value: [] }),
+        removeBundle: async () => ({
+          ok: true,
+          value: { application: 'restart-required' },
+        }),
+      },
+      runtime: { reloadTestPage: () => reloads++ },
+    },
+  );
+  t.after(() => f.close());
+  f.document.defaultView.confirm = (question) => {
+    prompts.push(question);
+    return true;
+  };
+  await f.renderMain();
+  await f.loadFixturePanel();
+  const page = await f.renderHomepage();
+  const button = restartButton(page.type(page.props), '重启我的 DSH');
+  const banner = async () =>
+    (await f.renderMain()).props.banners.find(
+      (node) => node.props.key === 'cloud-restart',
+    );
+  return { f, button, banner, prompts, calls, token, reloads: () => reloads };
+}
+for (const scope of ['member', 'personal'])
+  test(
+    'confirms one scoped cloud restart and waits for the native proxy: ' +
+      scope,
+    async (t) => {
+      const run = await cloudRestartFixture(t, scope, () => ({
+        status: 200,
+        json: async () => ({ restarted: true }),
+      }));
+      assert.deepEqual(run.calls, []);
+      await Promise.all([
+        run.button.props.onClick(),
+        run.button.props.onClick(),
+      ]);
+      assert.equal(run.prompts.length, 1);
+      assert.match(
+        run.prompts[0],
+        scope === 'member'
+          ? /其他成员不受影响.*任务会中断/
+          : /独享.*任务会中断/,
+      );
+      assert.deepEqual(
+        run.calls.map((call) => call.method),
+        ['GET', 'POST'],
+      );
+      for (const init of run.calls) {
+        assert.equal(init.credentials, 'same-origin');
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.cache, 'no-store');
+      }
+      assert.deepEqual(JSON.parse(run.calls[1].body), {
+        scope,
+        token: run.token,
+      });
+      assert.equal(run.reloads(), 1);
+    },
+  );
+test('native uninstall needing restart keeps a choice after its catalog row disappears', async (t) => {
+  const { f, banner, calls } = await cloudRestartFixture(t, 'member');
+  const context = f.catalogContext();
+  await context.nativePluginManager.removeBundle('@example/plugin');
+  context.onCloudPluginsPending([]);
+  assert.ok(restartButton(await banner(), '立即重启'));
+  restartButton(await banner(), '稍后重启').props.onClick();
+  assert.equal(await banner(), undefined);
+  assert.deepEqual(calls, []);
+});
+test('market restart can be deferred, cancelled and never replays a lost write', async (t) => {
+  const { f, banner, calls, reloads } = await cloudRestartFixture(
+    t,
+    'member',
+    () => {
+      throw new Error('lost response');
+    },
+  );
+  const context = f.catalogContext();
+  context.onCloudPluginsPending(['one']);
+  restartButton(await banner(), '稍后重启').props.onClick();
+  context.onCloudPluginsPending(['one']);
+  assert.equal(await banner(), undefined);
+  assert.deepEqual(calls, []);
+  context.onCloudPluginsPending(['one', 'two']);
+  f.document.defaultView.confirm = () => false;
+  await restartButton(await banner(), '立即重启').props.onClick();
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ['GET'],
+  );
+  f.document.defaultView.confirm = () => true;
+  await restartButton(await banner(), '立即重启').props.onClick();
+  assert.match(text(await banner()), /未能确认重启结果/);
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ['GET', 'GET', 'POST'],
+  );
+  assert.equal(reloads(), 0);
+});
+test('maintenance does not show self restart, a server-provided instance scope cannot be submitted', async (t) => {
+  const maint = await cloudRestartFixture(t, 'maintenance');
+  assert.equal(maint.button, undefined);
+  maint.f.catalogContext().onCloudPluginsPending(['pending']);
+  assert.equal(await maint.banner(), undefined);
+  const wrong = await cloudRestartFixture(t, 'instance');
+  await wrong.button.props.onClick();
+  assert.equal(wrong.prompts.length, 0);
+  assert.deepEqual(
+    wrong.calls.map((call) => call.method),
+    ['GET'],
+  );
+  assert.match(text(await wrong.banner()), /暂时无法重启/);
 });
 
 test('only the cloud maintenance home reads sharing and links to an explicit admin confirmation', async () => {

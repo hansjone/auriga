@@ -4431,6 +4431,30 @@ it('shows a pending skill as awaiting refresh in All after viewing Plugins', asy
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
 });
 
+it.each(['plugin', 'skill'] as const)(
+  'reports only pending cloud plugin changes to the host: %s',
+  async (kind) => {
+    const f = fixture(kind, { identity: desktopOwner });
+    f.row.state = 'pending_restart';
+    const onCloudPluginsPending = vi.fn();
+    const w = await render(kind, f.fetch, {
+      catalogSession: {
+        ownerId: desktopOwner.ownerId,
+        generation: 'b'.repeat(64),
+        portal: true,
+      },
+      onCloudPluginsPending,
+    });
+    expect(onCloudPluginsPending).toHaveBeenLastCalledWith(
+      kind === 'plugin' ? [f.pack.id + '/' + f.version.id + '/2'] : [],
+    );
+    if (kind === 'plugin') {
+      expect(w.text()).toContain('Restart DSH to apply.');
+      expect(w.text()).not.toContain('Quit and reopen Auriga');
+    }
+  },
+);
+
 it('shows one transition while a portal skill awaits native confirmation', async () => {
   const f = fixture('skill', { identity: desktopOwner });
   f.row.state = 'pending_restart';

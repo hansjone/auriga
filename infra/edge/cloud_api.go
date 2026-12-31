@@ -160,7 +160,7 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		return
 	}
 	id, op, ok := strings.Cut(strings.TrimPrefix(path, base+"/"), "/")
-	if !ok || !cloudUUID.MatchString(id) || r.Method != http.MethodPost || op != "open" && (want != "admin" || op != "name" && op != "access" && op != "members" && op != "sharing") {
+	if !ok || !cloudUUID.MatchString(id) || r.Method != http.MethodPost || op != "open" && (want != "admin" || op != "name" && op != "access" && op != "members" && op != "sharing" && op != "restart") {
 		fail(errCloudMissing)
 		return
 	}
@@ -208,7 +208,14 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 	// The database revision remains authoritative across different Edges.
 	if op != "open" {
 		lock := &g.Cloud.changes[sha256.Sum256([]byte(id))[0]%64]
-		lock.Lock()
+		if op == "restart" {
+			if !lock.TryLock() {
+				fail(errCloudBusy)
+				return
+			}
+		} else {
+			lock.Lock()
+		}
 		defer lock.Unlock()
 	}
 	agent, err := g.Cloud.readAgent(id, s.TenantID)
@@ -236,6 +243,18 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 	}
 	if !g.cloudSessionValid(s, want) {
 		fail(ErrSessionNotFound)
+		return
+	}
+	if op == "restart" {
+		// A console command is not a maintenance login. Acquiring a main
+		// lease here would evict the current owner before confirmation.
+		access := &cloudAccess{agent: agent, audience: "admin", revision: grant.Revision}
+		b := &InstBinding{cloud: access, AccountID: s.AccountID, TenantID: s.TenantID, SessionID: s.SessionID, InstanceID: access.route(s.AccountID)}
+		if err := g.Cloud.runtime.restart(r.Context(), b, agent); err != nil {
+			fail(err)
+			return
+		}
+		cloudJSON(w, map[string]bool{"restarted": true})
 		return
 	}
 	if op == "name" {
@@ -379,7 +398,8 @@ func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id strin
 		fail(errCloudRequest)
 		return
 	}
-	lock := g.Cloud.entryLock(id)
+	lock, release := g.Cloud.entryLock(id)
+	defer release()
 	lock.Lock()
 	defer lock.Unlock()
 	stage = "binding"

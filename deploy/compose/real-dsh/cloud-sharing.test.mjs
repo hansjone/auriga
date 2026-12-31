@@ -113,6 +113,193 @@ class Channel extends EventEmitter {
   }
 }
 
+const shared = {
+  operation: 'SHARED',
+  audience: 'portal',
+  member: 'a',
+  session: 'a1',
+  route: 'ra',
+  revision: '2',
+};
+const self = { ...shared, operation: 'RESTART_SELF' };
+const all = {
+  operation: 'RESTART_ALL',
+  audience: 'admin',
+  member: 'operator',
+  session: 's',
+  route: 'r',
+  revision: '0',
+};
+const restarted = [{ ready: true, restarted: true }];
+const busy = [{ ready: false, busy: true }];
+
+async function restartFixture(t) {
+  const workers = [];
+  const guard = { admits: () => true, paused: true };
+  const timing = {};
+  const runner = controller(
+    null,
+    () => assert.fail('restart exited the container'),
+    guard,
+    async (_, member, exit, catalog, mode) => {
+      const end = Promise.withResolvers();
+      const worker = {
+        member,
+        catalog,
+        mode,
+        cookie: 'fixture',
+        ready: timing.ready ?? Promise.resolve(),
+        stopped: end.promise,
+        answers: [],
+        answer(reply) {
+          this.answers.push(reply);
+        },
+        stop() {
+          if (this.cookie) {
+            this.cookie = undefined;
+            exit(this);
+            end.resolve(this.delayedExit);
+          }
+          return end.promise;
+        },
+      };
+      workers.push(worker);
+      return worker;
+    },
+  );
+  t.after(() => runner.stop());
+  await runner.boot();
+  const enter = async (actor, socket = new Channel()) => {
+    await runner.handle(actor, socket);
+    return socket;
+  };
+  return { workers, enter, guard, timing };
+}
+
+test('a shared restart drains only the signed member and preserves peer streams and task replies', async (t) => {
+  const { workers, enter, guard } = await restartFixture(t);
+  const alice = await enter(shared);
+  const bob = await enter({
+    ...shared,
+    member: 'b',
+    session: 'b1',
+    route: 'rb',
+  });
+  const [main, a, b] = workers;
+  const streamA = new Channel();
+  const streamB = new Channel();
+  a.grant.streams.add(streamA);
+  b.grant.streams.add(streamB);
+  b.grant.requests.add('pending');
+  for (const bad of [
+    { session: 'other' },
+    { revision: '3' },
+    { route: 'rb' },
+    { member: 'b' },
+    { audience: 'admin' },
+    { operation: 'RESTART_ALL' },
+  ])
+    await assert.rejects(enter({ ...self, ...bad }));
+  guard.admits = () => false;
+  await assert.rejects(enter(self));
+  guard.admits = () => true;
+  assert.ok(!alice.destroyed && !bob.destroyed);
+  const drained = Promise.withResolvers();
+  a.delayedExit = drained.promise;
+  const socket = new Channel();
+  const pending = enter(self, socket);
+  assert.ok(alice.destroyed && streamA.destroyed);
+  assert.deepEqual((await enter(self)).replies, busy);
+  assert.deepEqual((await enter(all)).replies, busy);
+  await assert.rejects(enter(shared));
+  assert.deepEqual(socket.replies, []);
+  assert.ok(!bob.destroyed && !streamB.destroyed && main.cookie);
+  assert.ok(b.grant.requests.has('pending'));
+  bob.emit('data', Buffer.from('{"request":"pending"}\n'));
+  assert.deepEqual(b.answers, [{ request: 'pending' }]);
+  drained.resolve();
+  assert.deepEqual((await pending).replies, restarted);
+  await assert.rejects(enter(self));
+  assert.equal(workers.length, 3);
+  await enter(shared);
+  assert.equal(workers[3].member, 'a');
+  assert.ok(!bob.destroyed && !streamB.destroyed && b.cookie && main.cookie);
+});
+
+test('an in-flight admission and a replaced session cannot be restarted by a stale request', async (t) => {
+  const { workers, enter, timing } = await restartFixture(t);
+  const ready = Promise.withResolvers();
+  timing.ready = ready.promise;
+  const first = enter(shared);
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(enter(self));
+  assert.deepEqual((await enter(all)).replies, busy);
+  ready.resolve();
+  const old = await first;
+  const current = await enter({ ...shared, session: 'next' });
+  assert.ok(old.destroyed);
+  await assert.rejects(enter(self));
+  assert.ok(!current.destroyed && workers.at(-1).cookie);
+  assert.deepEqual(
+    (await enter({ ...self, session: 'next' })).replies,
+    restarted,
+  );
+});
+
+test('personal restart replaces the main profile and waits for readiness before admitting another lease', async (t) => {
+  const { workers, enter, timing } = await restartFixture(t);
+  const personal = { ...shared, operation: 'LEASE' };
+  const lease = await enter(personal);
+  const ready = Promise.withResolvers();
+  timing.ready = ready.promise;
+  const socket = new Channel();
+  const pending = enter(self, socket);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(lease.destroyed);
+  assert.deepEqual(socket.replies, []);
+  assert.equal(workers.length, 2);
+  assert.equal(workers[1].member, null);
+  assert.equal(workers[1].catalog, true);
+  assert.equal(workers[1].mode.paused, true);
+  await assert.rejects(enter(personal));
+  assert.deepEqual((await enter(all)).replies, busy);
+  ready.resolve();
+  assert.deepEqual((await pending).replies, restarted);
+  await enter(personal);
+  assert.equal(workers.length, 2);
+});
+
+test('admin restart needs no maintenance lease, drains all workers, and recovers from a failed start', async (t) => {
+  const { workers, enter, guard, timing } = await restartFixture(t);
+  const alice = await enter(shared);
+  const bob = await enter({ ...shared, member: 'b', route: 'rb' });
+  guard.changing = true;
+  assert.deepEqual((await enter(all)).replies, busy);
+  guard.changing = false;
+  assert.ok(!alice.destroyed && !bob.destroyed);
+  const drained = Promise.withResolvers();
+  workers[2].delayedExit = drained.promise;
+  const pending = enter(all);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(alice.destroyed && bob.destroyed);
+  assert.equal(workers.length, 3);
+  assert.ok(workers.every((worker) => !worker.cookie));
+  await assert.rejects(enter(shared));
+  drained.resolve();
+  assert.deepEqual((await pending).replies, restarted);
+  assert.equal(workers.length, 4);
+  assert.equal(workers.at(-1).member, null);
+  const maintenance = await enter({ ...all, operation: 'LEASE' });
+  timing.ready = Promise.reject(new Error('failed readiness'));
+  await assert.rejects(enter(all), /failed readiness/);
+  assert.ok(maintenance.destroyed);
+  assert.ok(!workers.at(-1).cookie);
+  timing.ready = undefined;
+  await enter({ ...all, operation: 'LEASE' });
+  assert.ok(workers.at(-1).cookie);
+  assert.equal(workers.length, 6);
+});
+
 test(
   'each grant controls only its own shared client while maintenance stays open',
   {

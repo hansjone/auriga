@@ -95,6 +95,29 @@ test('independent DSH checks the platform proof for this connection, deployment 
     501,
   );
   assert.deepEqual(shared, { ...portal, operation: 'SHARED' });
+  const self = { htm: 'RESTART_SELF' };
+  const all = {
+    htm: 'RESTART_ALL',
+    mtyp: 'admin',
+    htu: '/' + challenge + '/' + route + '/0',
+  };
+  assert.deepEqual(authenticate(proof(self), site, challenge, keys, 501), {
+    ...portal,
+    operation: 'RESTART_SELF',
+  });
+  assert.deepEqual(authenticate(proof(all), site, challenge, keys, 501), {
+    ...portal,
+    operation: 'RESTART_ALL',
+    audience: 'admin',
+    revision: '0',
+  });
+  for (const bad of [
+    { ...all, htm: self.htm },
+    { htm: all.htm },
+    { ...self, htu: c.htu + '/' + member },
+    { ...all, htu: all.htu + '/' + member },
+  ])
+    assert.throws(() => authenticate(proof(bad), site, challenge, keys, 501));
   const control = {
     mtyp: 'admin',
     htm: 'PAUSE',
