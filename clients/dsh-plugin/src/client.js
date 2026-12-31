@@ -7195,10 +7195,10 @@ html[data-dsh-dream-skin-scheme="light"] .auriga-brand-mark { --auriga-mark-colo
           });
         }
         const appearanceKey = 'auriga.theme.enabled';
-        const themeState = { enabled: false, busy: false, failed: false };
+        const themeState = { enabled: true, busy: false, failed: false };
         try {
-          themeState.enabled =
-            window.localStorage.getItem(appearanceKey) === 'true';
+          const saved = window.localStorage.getItem(appearanceKey);
+          if (saved !== null) themeState.enabled = saved === 'true';
         } catch {
           /* This window can still change its theme without local storage. */
         }

@@ -10,13 +10,15 @@ const browser = readFileSync(
 );
 const prefix = 'dsh-dream-skin:';
 
-async function mount(t, saved = {}) {
+async function mount(t, saved = {}, local = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', {
     url: 'http://127.0.0.1/',
     runScripts: 'outside-only',
   });
   const { window } = dom;
   t.after(() => window.close());
+  for (const [key, value] of Object.entries(local))
+    window.localStorage.setItem(prefix + key, value);
   const rows = new Map();
   const themes = [{ id: 'light', colorScheme: 'light', tokens: {} }];
   let active = themes[0];
@@ -55,6 +57,7 @@ async function mount(t, saved = {}) {
   await setImmediate();
   const bind = (id) => rows.get(id).inject({ sync() {} });
   return {
+    active: () => active.id,
     skin: bind('auriga-appearance'),
     wallpaper: bind('dream-skin-wallpaper'),
     frame: bind('dream-skin-wallpaper-advanced'),
@@ -73,10 +76,21 @@ async function mount(t, saved = {}) {
   };
 }
 
+test('fresh installs start on iOS Flat and keep existing local or host choices', async (t) => {
+  const fresh = await mount(t);
+  assert.equal(fresh.active(), 'ivory');
+  assert.equal(fresh.read('skin'), 'ivory');
+  assert.equal(fresh.background(), fresh.glow('ivory'));
+  const local = await mount(t, {}, { skin: 'ember' });
+  assert.equal(local.active(), 'ember');
+  const host = await mount(t, { [prefix + 'skin']: 'rose' });
+  assert.equal(host.active(), 'rose');
+});
+
 test('the packaged factory wallpaper tracks each skin without overwriting the image', async (t) => {
   const app = await mount(t);
   for (const id of ['ember', 'mist', 'ivory', 'rose', 'midnight']) {
-    if (id !== 'ember') app.skin.setSkin(id);
+    app.skin.setSkin(id);
     assert.equal(app.background(), app.glow(id));
     assert.equal(app.read('wallpaper'), app.factory);
   }

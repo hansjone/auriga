@@ -9780,7 +9780,7 @@ window.__ModuleLoader__.load({
 		 * skin's authored wash (0.26) ended up disagreeing — pick the skin from
 		 * the picker and the look changed, boot fresh and it did not.
 		 */
-		const FACTORY_SKIN_ID = "ember";
+		const FACTORY_SKIN_ID = "ivory";
 		const FACTORY_SKIN = SKINS.find((s) => s.id === FACTORY_SKIN_ID) || SKINS[0];
 		const FACTORY_SKIN_DEFAULTS = FACTORY_SKIN && FACTORY_SKIN.defaults ? FACTORY_SKIN.defaults : {};
 		const FACTORY_DEFAULTS = {

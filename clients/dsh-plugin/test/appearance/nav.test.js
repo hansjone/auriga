@@ -5,11 +5,11 @@ import vm from 'node:vm';
 import { setImmediate } from 'node:timers';
 import { JSDOM } from 'jsdom';
 
-async function fixture({ enabled, standalone = false } = {}) {
+async function fixture({ enabled, standalone = false, skin } = {}) {
   const dom = new JSDOM('<!doctype html>', { url: 'http://127.0.0.1:12345/' });
   if (enabled !== undefined)
     dom.window.localStorage.setItem('auriga.theme.enabled', String(enabled));
-  dom.window.localStorage.setItem('dsh-dream-skin:skin', 'ivory');
+  if (skin) dom.window.localStorage.setItem('dsh-dream-skin:skin', skin);
   let active = 0;
   let module;
   let values = [];
@@ -166,8 +166,21 @@ test('Auriga registers Theme as a first-level Activity Bar route', async () => {
   }
 });
 
-test('the theme switch unloads and restores only the Auriga appearance scope', async () => {
+test('first launch enables the integrated theme without saving a switch preference', async () => {
   const f = await fixture();
+  try {
+    assert.equal(f.active(), 1);
+    const page = f.theme();
+    assert.equal(page.children[0].children[1].props['aria-checked'], 'true');
+    assert.ok(page.children.includes('auriga.appearance.body'));
+    assert.equal(f.preference('auriga.theme.enabled'), null);
+  } finally {
+    f.close();
+  }
+});
+
+test('the theme switch unloads and restores only the Auriga appearance scope', async () => {
+  const f = await fixture({ enabled: false, skin: 'ember' });
   const toggle = () => f.theme().children[0].children[1];
   try {
     assert.equal(f.active(), 0);
@@ -177,7 +190,7 @@ test('the theme switch unloads and restores only the Auriga appearance scope', a
     assert.equal(f.active(), 1);
     assert.equal(toggle().props['aria-checked'], 'true');
     assert.equal(f.preference('auriga.theme.enabled'), 'true');
-    assert.equal(f.preference('dsh-dream-skin:skin'), 'ivory');
+    assert.equal(f.preference('dsh-dream-skin:skin'), 'ember');
     assert.ok(f.theme().children.includes('auriga.appearance.body'));
     await toggle().props.onClick();
     assert.equal(f.active(), 0);
